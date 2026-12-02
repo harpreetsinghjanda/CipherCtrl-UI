@@ -1,0 +1,21 @@
+{
+  "workspace": "fixture-workspace",
+  "environment": "test",
+  "last_scan_at": "2026-11-21T09:00:00Z",
+  "crypto_assets": 3,
+  "crypto_assets_new_7d": 0,
+  "observations": 3,
+  "resources": 3,
+  "open_findings": 1,
+  "findings_by_severity": {
+    "critical": 0,
+    "high": 1,
+    "medium": 0,
+    "low": 0
+  },
+  "findings_unassigned": 0,
+  "findings_accepted_risk": 0,
+  "orphans": 0,
+  "surfaces": [],
+  "gaps": []
+}

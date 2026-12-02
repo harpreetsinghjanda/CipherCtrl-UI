@@ -1,0 +1,205 @@
+{
+  "source": {
+    "title": "CipherCtrl-Plane API",
+    "openapi": "3.1.0",
+    "version": "0.1.0",
+    "providedSchema": "C:/Users/harpreet/Downloads/openapi.json",
+    "provenance": "All IDs, timestamps, names, and values in this file are synthetic examples. They are shaped from the supplied OpenAPI response schemas; they are not production data."
+  },
+  "responses": {
+    "GET /v1/workspaces/{workspace}/reports/overview": {
+      "status": 200,
+      "body": {
+        "workspace": "demo-workspace",
+        "environment": "pilot",
+        "last_scan_at": "2026-11-28T10:15:00Z",
+        "crypto_assets": 3,
+        "crypto_assets_new_7d": 1,
+        "observations": 3,
+        "resources": 3,
+        "open_findings": 2,
+        "findings_by_severity": { "critical": 0, "high": 1, "medium": 1, "low": 0 },
+        "findings_unassigned": 1,
+        "findings_accepted_risk": 0,
+        "orphans": 0,
+        "surfaces": [
+          { "name": "Code", "status": "connected", "connector_available": true, "sources": 1, "resources": 1, "observations": 1, "methods": ["Repository scan"], "last_scan": "2026-11-28T10:15:00Z" },
+          { "name": "Network traffic", "status": "partial", "connector_available": true, "sources": 1, "resources": 1, "observations": 1, "methods": ["Active probe"], "last_scan": "2026-11-27T09:00:00Z" },
+          { "name": "Cloud", "status": "not_connected", "connector_available": true, "sources": 0, "resources": 1, "observations": 1, "methods": [], "last_scan": null }
+        ],
+        "context_sources": [
+          { "name": "Demo CMDB", "connector": "Fixture CMDB", "status": "connected", "last_sync": "2026-11-28T08:00:00Z", "applications": 1, "servers": 2 }
+        ],
+        "gaps": ["IAM connector not configured"],
+        "assessed_assets": 3,
+        "quantum_vulnerable_assets": 1,
+        "inventory_by_quantum_status": { "vulnerable": 1, "review": 0, "hybrid": 1, "resistant": 1 },
+        "assets_by_risk": { "critical": 0, "high": 1, "medium": 1, "low": 1 },
+        "pqc_readiness_score": 67,
+        "hndl_exposed_assets": 1,
+        "applications": 1,
+        "critical_applications": 0,
+        "algorithms_in_use": [
+          { "name": "RSA-2048", "family": "RSA", "kind": "classical", "quantum_status": "vulnerable", "assets": 2, "catalogue_status": "discouraged" },
+          { "name": "ECDHE-P256", "family": "ECDH", "kind": "classical", "quantum_status": "vulnerable", "assets": 1, "catalogue_status": "discouraged" },
+          { "name": "ML-KEM-768", "family": "ML-KEM", "kind": "pqc", "quantum_status": "resistant", "assets": 1, "catalogue_status": "approved" }
+        ],
+        "certificates_expiring_within_90_days": 1,
+        "expiring_certificates": [
+          { "asset_id": "AST-1002", "name": "payments.example.test", "not_after": "2026-12-20T00:00:00Z", "days_left": 21, "key_algorithm": "RSA-2048", "application": "Payments" }
+        ],
+        "history_started_on": "2026-11-27"
+      }
+    },
+    "GET /v1/workspaces/{workspace}/risk/summary": {
+      "status": 200,
+      "body": {
+        "assessed_assets": 3,
+        "not_assessed_assets": 0,
+        "assets_by_severity": { "critical": 0, "high": 1, "medium": 1, "low": 1 },
+        "assets_by_quantum_status": { "vulnerable": 1, "review": 0, "hybrid": 1, "resistant": 1 },
+        "quantum_vulnerable_assets": 1,
+        "hndl_exposed_assets": 1,
+        "pqc_readiness_score": 67,
+        "applications": 1,
+        "critical_applications": 0
+      }
+    },
+    "GET /v1/workspaces/{workspace}/risk/applications": {
+      "status": 200,
+      "body": {
+        "total": 1,
+        "items": [
+          { "id": "APP-1001", "name": "Payments", "business_unit": "Commerce", "criticality": "high", "data_sensitivity": "confidential", "confidentiality_years": 7, "internet_facing": true, "business_owner": "Payments team", "technical_owner": "Platform team", "migration_complexity": "medium", "risk_score": 72, "severity": "high", "assessed_assets": 3, "vulnerable_assets": 1, "critical_assets": 0, "hndl": true, "readiness": 67, "certificates": 1 }
+        ]
+      }
+    },
+    "GET /v1/workspaces/{workspace}/risk/assets": {
+      "status": 200,
+      "body": {
+        "total": 3,
+        "items": [
+          { "id": "AST-1001", "name": "payments-api", "type": "service", "application": "Payments", "environment": "production", "risk_score": 72, "severity": "high", "quantum_status": "vulnerable", "hndl": true, "recommendation": "Plan a post-quantum key exchange migration.", "top_use": { "name": "ECDHE-P256", "key_size": 256, "role": "key_exchange", "purpose": "TLS session establishment" } },
+          { "id": "AST-1002", "name": "payments.example.test", "type": "certificate", "application": "Payments", "environment": "production", "risk_score": 58, "severity": "medium", "quantum_status": "review", "hndl": false, "recommendation": "Renew and review the public-key algorithm.", "top_use": { "name": "RSA-2048", "key_size": 2048, "role": "signature", "purpose": "TLS certificate" } }
+        ]
+      }
+    },
+    "GET /v1/workspaces/{workspace}/history/readiness": {
+      "status": 200,
+      "body": {
+        "scope": "workspace",
+        "application_id": null,
+        "interval": "daily",
+        "days": 30,
+        "points": [
+          { "date": "2026-11-27", "assessed_assets": 2, "readiness": 50, "risk_score": null, "quantum_vulnerable": 1, "quantum_safe": 1, "by_status": { "vulnerable": 1, "hybrid": 1 }, "by_severity": { "high": 1, "medium": 1 }, "hndl_assets": 1, "resources": 2, "open_findings": 2, "expiring_certificates_90d": 1, "applications": 1, "critical_applications": 0 },
+          { "date": "2026-11-28", "assessed_assets": 3, "readiness": 67, "risk_score": null, "quantum_vulnerable": 1, "quantum_safe": 2, "by_status": { "vulnerable": 1, "hybrid": 1, "resistant": 1 }, "by_severity": { "high": 1, "medium": 1, "low": 1 }, "hndl_assets": 1, "resources": 3, "open_findings": 2, "expiring_certificates_90d": 1, "applications": 1, "critical_applications": 0 }
+        ],
+        "first_snapshot": "2026-11-27",
+        "last_snapshot": "2026-11-28"
+      }
+    },
+    "GET /v1/workspaces/{workspace}/observations": {
+      "status": 200,
+      "body": {
+        "total": 1,
+        "items": [
+          { "id": "OB-1001", "crypto_asset_id": "CA-1001", "name": "ECDHE-P256", "role": "key_exchange", "key_size": 256, "asset_id": "AST-1001", "resource": "payments-api", "resource_type": "service", "source": "Fixture TLS probe", "surface": "Network traffic", "method": "Active probe", "use_state": "Observed active use", "confidence": "high", "location": "payments.example.test:443", "run_id": "RUN-1001", "first_seen": "2026-11-27T09:00:00Z", "last_seen": "2026-11-28T10:15:00Z", "seen_count": 2, "evidence": { "host": "payments.example.test", "port": 443, "tls_version": "TLS 1.3" } }
+        ]
+      }
+    },
+    "GET /v1/workspaces/{workspace}/endpoints": {
+      "status": 200,
+      "body": {
+        "total": 1,
+        "items": [
+          { "id": "AST-1001", "name": "payments.example.test:443", "application": "Payments", "environment": "production", "owner": "Platform team", "state": "active", "quantum_status": "vulnerable", "risk_score": 72, "risk_severity": "high", "hndl": true, "last_seen": "2026-11-28T10:15:00Z", "host": "payments.example.test", "port": 443, "ip_address": "192.0.2.15", "protocol": "TLS", "tls_version": "TLS 1.3", "cipher_suite": "TLS_AES_128_GCM_SHA256", "key_exchange": "ECDHE", "key_exchange_group": "secp256r1", "certificate_id": "AST-1002", "certificate_name": "payments.example.test", "certificate_key": "RSA-2048", "signature_algorithm": "RSA-SHA256", "not_after": "2026-12-20T00:00:00Z", "internet_facing": true }
+        ]
+      }
+    },
+    "GET /v1/workspaces/{workspace}/certificates": {
+      "status": 200,
+      "body": {
+        "total": 1,
+        "items": [
+          { "id": "AST-1002", "name": "payments.example.test", "application": "Payments", "environment": "production", "owner": "Platform team", "state": "active", "quantum_status": "review", "risk_score": 58, "risk_severity": "medium", "hndl": false, "last_seen": "2026-11-28T10:15:00Z", "subject": "CN=payments.example.test", "issuer": "CN=Demo Intermediate CA", "serial_number": "01AB23CD", "fingerprint_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "public_key_algorithm": "RSA", "public_key_size": 2048, "signature_algorithm": "sha256WithRSAEncryption", "hash_algorithm": "SHA-256", "not_before": "2026-01-01T00:00:00Z", "not_after": "2026-12-20T00:00:00Z", "days_left": 21, "sans": ["payments.example.test"], "chain": ["CN=Demo Intermediate CA", "CN=Demo Root CA"], "endpoints": ["AST-1001"] }
+        ]
+      }
+    },
+    "GET /v1/workspaces/{workspace}/keys": {
+      "status": 200,
+      "body": {
+        "total": 1,
+        "items": [
+          { "id": "AST-1003", "name": "payments-signing-key", "application": "Payments", "environment": "production", "owner": "Payments team", "state": "enabled", "quantum_status": "vulnerable", "risk_score": 65, "risk_severity": "high", "hndl": false, "last_seen": "2026-11-28T10:15:00Z", "type": "kms_key", "algorithm": "RSA", "key_size": 2048, "purpose": "signing", "fingerprint_sha256": null, "key_spec": "RSA_2048", "key_usage": "SIGN_VERIFY", "key_state": "Enabled", "origin": "AWS_KMS", "region": "eu-west-1", "account_id": "000000000000", "certificates": 1 }
+        ]
+      }
+    },
+    "GET /v1/workspaces/{workspace}/runs": {
+      "status": 200,
+      "body": [
+        { "id": "RUN-1001", "status": "completed", "trigger": "scheduled", "started_at": "2026-11-28T10:00:00Z", "finished_at": "2026-11-28T10:15:00Z", "record_count": 12, "quarantined_count": 0, "source_id": "SRC-1001", "source_name": "Demo TLS probe", "role": "discovery", "surface": "Network traffic", "method": "Active probe", "resources_attempted": 12, "resources_succeeded": 12, "resources_failed": 0, "assets_created": 1, "assets_updated": 2, "duration_seconds": 900, "complete": true, "error_count": 0, "error": null, "scope": "payments.example.test", "progress": null }
+      ]
+    },
+    "GET /v1/workspaces/{workspace}/sources": {
+      "status": 200,
+      "body": [
+        { "id": "SRC-1001", "name": "Demo TLS probe", "connector_type": "fixture_tls", "connector_name": "Fixture TLS Probe", "role": "discovery", "credential_kind": "none", "config": { "hosts": ["payments.example.test"] }, "cron": "0 2 * * *", "enabled": true, "next_run_at": "2026-11-29T02:00:00Z", "last_run_at": "2026-11-28T10:15:00Z", "created_at": "2026-11-20T09:00:00Z", "has_credentials": false, "last_run": { "id": "RUN-1001", "status": "completed", "trigger": "scheduled", "started_at": "2026-11-28T10:00:00Z", "finished_at": "2026-11-28T10:15:00Z", "record_count": 12, "quarantined_count": 0 }, "scope": "payments.example.test" }
+      ]
+    },
+    "GET /v1/workspaces/{workspace}/connectors": {
+      "status": 200,
+      "body": [
+        { "type": "fixture_tls", "version": "1.0", "display_name": "Fixture TLS Probe", "config_schema": { "type": "object", "properties": { "hosts": { "type": "array", "items": { "type": "string" } } }, "required": ["hosts"] }, "credential_schema": { "type": "object", "properties": {} }, "credential_kind": "none", "capabilities": { "test": true, "run": true }, "default_schedule": "0 2 * * *", "description": "Synthetic TLS endpoint discovery for local UI and BFF development.", "role": "discovery", "surface": "Network traffic", "method": "Active probe", "use_state": "Observed active use", "collects": "TLS endpoints and negotiated cryptographic parameters from configured hosts.", "type_meta": {} }
+      ]
+    },
+    "GET /v1/workspaces/{workspace}/graph": {
+      "status": 200,
+      "body": {
+        "nodes": [
+          { "id": "app:APP-1001", "kind": "Application", "label": "Payments", "layer": 0, "severity": "high", "quantum_status": "vulnerable", "vulnerable": true, "risk_score": 72, "application_id": "APP-1001", "application": "Payments", "asset_id": null, "asset_type": null, "algorithm": null, "orphan": false, "detail": "Internet-facing payment service" },
+          { "id": "asset:AST-1001", "kind": "Endpoint", "label": "payments.example.test", "layer": 1, "severity": "high", "quantum_status": "vulnerable", "vulnerable": true, "risk_score": 72, "application_id": "APP-1001", "application": "Payments", "asset_id": "AST-1001", "asset_type": "endpoint", "algorithm": "ECDHE-P256", "orphan": false, "detail": "TLS endpoint using classical key exchange" },
+          { "id": "alg:ECDHE-P256", "kind": "Algorithm", "label": "ECDHE-P256", "layer": 3, "severity": "high", "quantum_status": "vulnerable", "vulnerable": true, "risk_score": null, "application_id": null, "application": null, "asset_id": null, "asset_type": null, "algorithm": "ECDHE-P256", "orphan": false, "detail": "Classical elliptic-curve key exchange" }
+        ],
+        "edges": [
+          { "from": "app:APP-1001", "to": "asset:AST-1001", "relation": "contains", "sources": ["inventory"], "basis": "observed", "evidence": "Asset is associated with the Payments application." },
+          { "from": "asset:AST-1001", "to": "alg:ECDHE-P256", "relation": "uses", "sources": ["SRC-1001"], "basis": "observed", "evidence": "Observed in RUN-1001." }
+        ],
+        "total_nodes": 3,
+        "total_edges": 2,
+        "truncated": false,
+        "limit": 200
+      }
+    },
+    "GET /v1/workspaces/{workspace}/reports/coverage": {
+      "status": 200,
+      "body": {
+        "assets_by_state": { "active": 3 },
+        "assets_by_type": { "service": 1, "certificate": 1, "key": 1 },
+        "sources": [ { "id": "SRC-1001", "name": "Demo TLS probe", "connector_type": "fixture_tls", "enabled": true, "assets_seen": 1, "last_complete_run": "2026-11-28T10:15:00Z" } ],
+        "open_findings_by_severity": { "high": 1, "medium": 1 },
+        "quarantined_observations": 0,
+        "orphan_assets": 0,
+        "public_key_use_by_kind": { "classical": 2, "pqc": 1 }
+      }
+    },
+    "GET /v1/workspaces/{workspace}/applications": {
+      "status": 200,
+      "body": {
+        "total": 1,
+        "items": [
+          { "id": "APP-1001", "name": "Payments", "business_unit": "Commerce", "criticality": "high", "data_sensitivity": "confidential", "confidentiality_years": 7, "internet_facing": true, "business_owner": "Payments team", "technical_owner": "Platform team", "description": "Payment processing service", "migration_complexity": "medium", "compensating_controls": ["TLS monitoring"], "dependencies": ["Identity service"], "source": "cmdb", "edited_fields": [], "first_seen": "2026-11-20T09:00:00Z", "last_seen": "2026-11-28T10:15:00Z", "asset_count": 3, "open_findings": 2, "max_severity": "high" }
+        ]
+      }
+    },
+    "GET /v1/workspaces/{workspace}/findings": {
+      "status": 200,
+      "body": {
+        "total": 1,
+        "items": [
+          { "id": "FND-1001", "asset_id": "AST-1001", "asset_name": "payments-api", "asset_type": "service", "application": "Payments", "policy": "quantum-readiness", "role": "key_exchange", "algorithm_name": "ECDHE-P256", "key_size": 256, "severity": "high", "state": "open", "message": "Classical key exchange is exposed to a future quantum adversary.", "first_seen": "2026-11-27T09:00:00Z", "last_seen": "2026-11-28T10:15:00Z", "exception_reason": null, "exception_expires": null, "status": "new", "title": "Replace classical key exchange for payments-api", "due_date": "2027-02-28", "overdue": false, "business_owner": "Payments team", "tickets": 0, "owner": null, "note": null, "affected_assets": 1, "surfaces": ["Network traffic"] }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,625 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: CipherCtrl Next.js and BFF pilot with Cognito and DynamoDB authentication
+Parameters:
+  ExistingAuthTableName:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^[A-Za-z0-9_.-]{3,255}$'
+    Description: Leave blank to provision a retained session and transaction table.
+  CognitoDomainPrefix:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$'
+    Description: Globally available Cognito prefix for a new pool. Leave blank to reuse the original eu-west-1 pilot client.
+  ExistingCognitoClientSecretId:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^[A-Za-z0-9:/_+=.@!-]+$'
+    Description: Secrets Manager name or ARN for the original pilot client, stored as a raw secret string.
+  CognitoPilotSubject:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}(,[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})*$'
+    Description: Comma-separated Cognito sub allowlist. Leave blank on the initial deploy.
+  PilotOrigin:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^https://[a-z0-9]+\.cloudfront\.net$'
+    Description: Exact PilotUrl stack output after the initial deploy.
+  PlatformApiMode:
+    Type: String
+    Default: mock
+    AllowedValues: [mock, live]
+    Description: Platform API source mode for wired domains. Unsupported live routes fail closed.
+  PlatformApiOrigin:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^https://[^/?#]+$'
+    Description: Absolute HTTPS origin for the platform API, without path or trailing slash.
+  PlatformApiWorkspace:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$'
+    Description: Platform API workspace slug associated with the API key secret.
+  PlatformApiKeySecretArn:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^arn:[A-Za-z0-9-]+:secretsmanager:[A-Za-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@!-]+$'
+    Description: ARN of the Secrets Manager secret containing the complete raw cck_<workspace>.<secret> key.
+Rules:
+  CognitoMode:
+    RuleCondition: !Equals [!Ref CognitoDomainPrefix, '']
+    Assertions:
+      - Assert: !Not [!Equals [!Ref ExistingCognitoClientSecretId, '']]
+        AssertDescription: Supply the original client secret reference or a new Cognito domain prefix.
+      - Assert: !Equals [!Ref 'AWS::Region', eu-west-1]
+        AssertDescription: The original Cognito pilot is in eu-west-1.
+  PlatformApiModeRequirements:
+    RuleCondition: !Equals [!Ref PlatformApiMode, live]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref PlatformApiOrigin, '']]
+        AssertDescription: Live platform API mode requires PlatformApiOrigin.
+      - Assert: !Not [!Equals [!Ref PlatformApiWorkspace, '']]
+        AssertDescription: Live platform API mode requires PlatformApiWorkspace.
+      - Assert: !Not [!Equals [!Ref PlatformApiKeySecretArn, '']]
+        AssertDescription: Live platform API mode requires PlatformApiKeySecretArn.
+Conditions:
+  CreateTable: !Equals [!Ref ExistingAuthTableName, '']
+  CreateCognito: !Not [!Equals [!Ref CognitoDomainPrefix, '']]
+  HasOrigin: !Not [!Equals [!Ref PilotOrigin, '']]
+  UseLivePlatformApi: !Equals [!Ref PlatformApiMode, live]
+Resources:
+  AuthTable:
+    Type: AWS::DynamoDB::Table
+    Condition: CreateTable
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      DeletionProtectionEnabled: true
+
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Condition: CreateCognito
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+  UserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Condition: CreateCognito
+    Properties:
+      Domain: !Ref CognitoDomainPrefix
+      UserPoolId: !Ref UserPool
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Condition: CreateCognito
+    Properties:
+      UserPoolId: !Ref UserPool
+      GenerateSecret: true
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid]
+      SupportedIdentityProviders: [COGNITO]
+      CallbackURLs:
+        - !If [HasOrigin, !Sub '${PilotOrigin}/api/auth/callback', 'http://localhost:4200/api/auth/callback']
+      LogoutURLs:
+        - !If [HasOrigin, !Sub '${PilotOrigin}/login', 'http://localhost:4200/login']
+      ExplicitAuthFlows: [ALLOW_USER_SRP_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+
+  OriginSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      GenerateSecretString:
+        PasswordLength: 48
+        ExcludePunctuation: true
+  PilotApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: '$default'
+  PilotBff:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildProperties:
+        UseNpmCi: true
+    Properties:
+      CodeUri: ../dist/deploy/pilot-bff/
+      Handler: fixture/hosted-pilot.handler
+      Runtime: nodejs22.x
+      Timeout: 20
+      MemorySize: 256
+      Environment:
+        Variables:
+          NODE_OPTIONS: '--experimental-require-module'
+          BFF_HOSTED_PILOT: '1'
+          BFF_HOSTED_DOMAIN: all
+          BFF_HOSTED_PILOT_ORIGIN: !Ref PilotOrigin
+          BFF_HOSTED_PILOT_ORIGIN_SECRET: !Sub '{{resolve:secretsmanager:${OriginSecret}:SecretString}}'
+          BFF_AUTH_TABLE: !If [CreateTable, !Ref AuthTable, !Ref ExistingAuthTableName]
+          BFF_AUTH_REGION: !Ref AWS::Region
+          BFF_COGNITO_PILOT_SUBJECTS: !Ref CognitoPilotSubject
+          BFF_COGNITO_CLIENT_SECRET: !If
+            - CreateCognito
+            - !Ref 'AWS::NoValue'
+            - !Sub '{{resolve:secretsmanager:${ExistingCognitoClientSecretId}:SecretString}}'
+          BFF_COGNITO_USER_POOL: !If [CreateCognito, !Ref UserPool, !Ref 'AWS::NoValue']
+          BFF_COGNITO_CLIENT_ID: !If [CreateCognito, !Ref UserPoolClient, !Ref 'AWS::NoValue']
+          BFF_COGNITO_DOMAIN: !If
+            - CreateCognito
+            - !Sub 'https://${CognitoDomainPrefix}.auth.${AWS::Region}.amazoncognito.com'
+            - !Ref 'AWS::NoValue'
+          BFF_COGNITO_ISSUER: !If [CreateCognito, !GetAtt UserPool.ProviderURL, !Ref 'AWS::NoValue']
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem]
+              Resource: !If
+                - CreateTable
+                - !GetAtt AuthTable.Arn
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ExistingAuthTableName}'
+            - !If
+              - CreateCognito
+              - Effect: Allow
+                Action: cognito-idp:DescribeUserPoolClient
+                Resource: !GetAtt UserPool.Arn
+              - !Ref 'AWS::NoValue'
+
+  AuthFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildProperties:
+        UseNpmCi: true
+    Properties:
+      CodeUri: ../dist/deploy/pilot-bff/
+      Handler: fixture/hosted-pilot.handler
+      Runtime: nodejs22.x
+      Timeout: 20
+      MemorySize: 256
+      Environment:
+        Variables:
+          NODE_OPTIONS: '--experimental-require-module'
+          BFF_HOSTED_PILOT: '1'
+          BFF_HOSTED_DOMAIN: auth
+          BFF_HOSTED_PILOT_ORIGIN: !Ref PilotOrigin
+          BFF_HOSTED_PILOT_ORIGIN_SECRET: !Sub '{{resolve:secretsmanager:${OriginSecret}:SecretString}}'
+          BFF_AUTH_TABLE: !If [CreateTable, !Ref AuthTable, !Ref ExistingAuthTableName]
+          BFF_AUTH_REGION: !Ref AWS::Region
+          BFF_COGNITO_PILOT_SUBJECTS: !Ref CognitoPilotSubject
+          BFF_COGNITO_CLIENT_SECRET: !If
+            - CreateCognito
+            - !Ref 'AWS::NoValue'
+            - !Sub '{{resolve:secretsmanager:${ExistingCognitoClientSecretId}:SecretString}}'
+          BFF_COGNITO_USER_POOL: !If [CreateCognito, !Ref UserPool, !Ref 'AWS::NoValue']
+          BFF_COGNITO_CLIENT_ID: !If [CreateCognito, !Ref UserPoolClient, !Ref 'AWS::NoValue']
+          BFF_COGNITO_DOMAIN: !If
+            - CreateCognito
+            - !Sub 'https://${CognitoDomainPrefix}.auth.${AWS::Region}.amazoncognito.com'
+            - !Ref 'AWS::NoValue'
+          BFF_COGNITO_ISSUER: !If [CreateCognito, !GetAtt UserPool.ProviderURL, !Ref 'AWS::NoValue']
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem]
+              Resource: !If
+                - CreateTable
+                - !GetAtt AuthTable.Arn
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ExistingAuthTableName}'
+            - !If
+              - CreateCognito
+              - Effect: Allow
+                Action: cognito-idp:DescribeUserPoolClient
+                Resource: !GetAtt UserPool.Arn
+              - !Ref 'AWS::NoValue'
+      Events:
+        Health:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PilotApi
+            Path: /api/healthz
+            Method: GET
+        AuthGet:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PilotApi
+            Path: /api/auth/{proxy+}
+            Method: GET
+        AuthLogout:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PilotApi
+            Path: /api/auth/logout
+            Method: POST
+        Session:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PilotApi
+            Path: /api/session
+            Method: GET
+        Navigation:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PilotApi
+            Path: /api/navigation/access
+            Method: GET
+        Features:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PilotApi
+            Path: /api/config/features
+            Method: GET
+
+  OverviewFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildProperties:
+        UseNpmCi: true
+    Properties:
+      CodeUri: ../dist/deploy/pilot-bff/
+      Handler: fixture/hosted-pilot.handler
+      Runtime: nodejs22.x
+      Timeout: 20
+      MemorySize: 256
+      Environment:
+        Variables:
+          NODE_OPTIONS: '--experimental-require-module'
+          BFF_HOSTED_PILOT: '1'
+          BFF_HOSTED_DOMAIN: overview
+          BFF_HOSTED_PILOT_ORIGIN: !Ref PilotOrigin
+          BFF_HOSTED_PILOT_ORIGIN_SECRET: !Sub '{{resolve:secretsmanager:${OriginSecret}:SecretString}}'
+          BFF_AUTH_TABLE: !If [CreateTable, !Ref AuthTable, !Ref ExistingAuthTableName]
+          BFF_AUTH_REGION: !Ref AWS::Region
+          BFF_COGNITO_PILOT_SUBJECTS: !Ref CognitoPilotSubject
+          BFF_PLATFORM_API_MODE: !Ref PlatformApiMode
+          BFF_PLATFORM_API_ORIGIN: !If [UseLivePlatformApi, !Ref PlatformApiOrigin, !Ref 'AWS::NoValue']
+          BFF_PLATFORM_API_WORKSPACE: !If [UseLivePlatformApi, !Ref PlatformApiWorkspace, !Ref 'AWS::NoValue']
+          BFF_PLATFORM_API_KEY_SECRET_ID: !If [UseLivePlatformApi, !Ref PlatformApiKeySecretArn, !Ref 'AWS::NoValue']
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+              Resource: !If
+                - CreateTable
+                - !GetAtt AuthTable.Arn
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ExistingAuthTableName}'
+            - !If
+              - UseLivePlatformApi
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref PlatformApiKeySecretArn
+              - !Ref 'AWS::NoValue'
+      Events:
+        Overview:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PilotApi
+            Path: /api/overview
+            Method: GET
+
+  DiscoveryFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildProperties:
+        UseNpmCi: true
+    Properties:
+      CodeUri: ../dist/deploy/pilot-bff/
+      Handler: fixture/hosted-pilot.handler
+      Runtime: nodejs22.x
+      Timeout: 20
+      MemorySize: 256
+      Environment:
+        Variables:
+          NODE_OPTIONS: '--experimental-require-module'
+          BFF_HOSTED_PILOT: '1'
+          BFF_HOSTED_DOMAIN: discovery
+          BFF_HOSTED_PILOT_ORIGIN: !Ref PilotOrigin
+          BFF_HOSTED_PILOT_ORIGIN_SECRET: !Sub '{{resolve:secretsmanager:${OriginSecret}:SecretString}}'
+          BFF_AUTH_TABLE: !If [CreateTable, !Ref AuthTable, !Ref ExistingAuthTableName]
+          BFF_AUTH_REGION: !Ref AWS::Region
+          BFF_COGNITO_PILOT_SUBJECTS: !Ref CognitoPilotSubject
+          BFF_PLATFORM_API_MODE: !Ref PlatformApiMode
+          BFF_PLATFORM_API_ORIGIN: !If [UseLivePlatformApi, !Ref PlatformApiOrigin, !Ref 'AWS::NoValue']
+          BFF_PLATFORM_API_WORKSPACE: !If [UseLivePlatformApi, !Ref PlatformApiWorkspace, !Ref 'AWS::NoValue']
+          BFF_PLATFORM_API_KEY_SECRET_ID: !If [UseLivePlatformApi, !Ref PlatformApiKeySecretArn, !Ref 'AWS::NoValue']
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+              Resource: !If
+                - CreateTable
+                - !GetAtt AuthTable.Arn
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ExistingAuthTableName}'
+            - !If
+              - UseLivePlatformApi
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref PlatformApiKeySecretArn
+              - !Ref 'AWS::NoValue'
+      Events:
+        Discovery:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PilotApi
+            Path: /api/discovery/{proxy+}
+            Method: GET
+
+  InventoryFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildProperties:
+        UseNpmCi: true
+    Properties:
+      CodeUri: ../dist/deploy/pilot-bff/
+      Handler: fixture/hosted-pilot.handler
+      Runtime: nodejs22.x
+      Timeout: 20
+      MemorySize: 256
+      Environment:
+        Variables:
+          NODE_OPTIONS: '--experimental-require-module'
+          BFF_HOSTED_PILOT: '1'
+          BFF_HOSTED_DOMAIN: inventory
+          BFF_HOSTED_PILOT_ORIGIN: !Ref PilotOrigin
+          BFF_HOSTED_PILOT_ORIGIN_SECRET: !Sub '{{resolve:secretsmanager:${OriginSecret}:SecretString}}'
+          BFF_AUTH_TABLE: !If [CreateTable, !Ref AuthTable, !Ref ExistingAuthTableName]
+          BFF_AUTH_REGION: !Ref AWS::Region
+          BFF_COGNITO_PILOT_SUBJECTS: !Ref CognitoPilotSubject
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+              Resource: !If
+                - CreateTable
+                - !GetAtt AuthTable.Arn
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ExistingAuthTableName}'
+      Events:
+        Assets:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PilotApi
+            Path: /api/assets
+            Method: GET
+        AssetDetail:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PilotApi
+            Path: /api/assets/{assetId}
+            Method: GET
+        Reports:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PilotApi
+            Path: /api/reports/{proxy+}
+            Method: GET
+
+  AnalysisFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildProperties:
+        UseNpmCi: true
+    Properties:
+      CodeUri: ../dist/deploy/pilot-bff/
+      Handler: fixture/hosted-pilot.handler
+      Runtime: nodejs22.x
+      Timeout: 20
+      MemorySize: 256
+      Environment:
+        Variables:
+          NODE_OPTIONS: '--experimental-require-module'
+          BFF_HOSTED_PILOT: '1'
+          BFF_HOSTED_DOMAIN: analysis
+          BFF_HOSTED_PILOT_ORIGIN: !Ref PilotOrigin
+          BFF_HOSTED_PILOT_ORIGIN_SECRET: !Sub '{{resolve:secretsmanager:${OriginSecret}:SecretString}}'
+          BFF_AUTH_TABLE: !If [CreateTable, !Ref AuthTable, !Ref ExistingAuthTableName]
+          BFF_AUTH_REGION: !Ref AWS::Region
+          BFF_COGNITO_PILOT_SUBJECTS: !Ref CognitoPilotSubject
+          BFF_PLATFORM_API_MODE: !Ref PlatformApiMode
+          BFF_PLATFORM_API_ORIGIN: !If [UseLivePlatformApi, !Ref PlatformApiOrigin, !Ref 'AWS::NoValue']
+          BFF_PLATFORM_API_WORKSPACE: !If [UseLivePlatformApi, !Ref PlatformApiWorkspace, !Ref 'AWS::NoValue']
+          BFF_PLATFORM_API_KEY_SECRET_ID: !If [UseLivePlatformApi, !Ref PlatformApiKeySecretArn, !Ref 'AWS::NoValue']
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+              Resource: !If
+                - CreateTable
+                - !GetAtt AuthTable.Arn
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ExistingAuthTableName}'
+            - !If
+              - UseLivePlatformApi
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref PlatformApiKeySecretArn
+              - !Ref 'AWS::NoValue'
+      Events:
+        Graph:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PilotApi
+            Path: /api/graph
+            Method: GET
+        Risk:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PilotApi
+            Path: /api/risk
+            Method: GET
+
+  IntegrationsFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildProperties:
+        UseNpmCi: true
+    Properties:
+      CodeUri: ../dist/deploy/pilot-bff/
+      Handler: fixture/hosted-pilot.handler
+      Runtime: nodejs22.x
+      Timeout: 20
+      MemorySize: 256
+      Environment:
+        Variables:
+          NODE_OPTIONS: '--experimental-require-module'
+          BFF_HOSTED_PILOT: '1'
+          BFF_HOSTED_DOMAIN: integrations
+          BFF_HOSTED_PILOT_ORIGIN: !Ref PilotOrigin
+          BFF_HOSTED_PILOT_ORIGIN_SECRET: !Sub '{{resolve:secretsmanager:${OriginSecret}:SecretString}}'
+          BFF_AUTH_TABLE: !If [CreateTable, !Ref AuthTable, !Ref ExistingAuthTableName]
+          BFF_AUTH_REGION: !Ref AWS::Region
+          BFF_COGNITO_PILOT_SUBJECTS: !Ref CognitoPilotSubject
+          BFF_PLATFORM_API_MODE: !Ref PlatformApiMode
+          BFF_PLATFORM_API_ORIGIN: !If [UseLivePlatformApi, !Ref PlatformApiOrigin, !Ref 'AWS::NoValue']
+          BFF_PLATFORM_API_WORKSPACE: !If [UseLivePlatformApi, !Ref PlatformApiWorkspace, !Ref 'AWS::NoValue']
+          BFF_PLATFORM_API_KEY_SECRET_ID: !If [UseLivePlatformApi, !Ref PlatformApiKeySecretArn, !Ref 'AWS::NoValue']
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+              Resource: !If
+                - CreateTable
+                - !GetAtt AuthTable.Arn
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ExistingAuthTableName}'
+            - !If
+              - UseLivePlatformApi
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref PlatformApiKeySecretArn
+              - !Ref 'AWS::NoValue'
+      Events:
+        Integrations:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PilotApi
+            Path: /api/integrations/sources
+            Method: GET
+
+  SiteBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+  WebOriginAccess:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub '${AWS::StackName}-site'
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+  BrowserRoutes:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub '${AWS::StackName}-html'
+      AutoPublish: true
+      FunctionConfig:
+        Comment: Resolve Next.js HTML pages and CryptoBOM deep links
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        function handler(event) {
+          var request = event.request;
+          var path = request.uri.replace(/\/$/, '');
+          if (!path) request.uri = '/index.html';
+          else if (/^\/cryptobom\/[^/.]+$/.test(path)) request.uri = '/cryptobom.html';
+          else if (path.split('/').pop().indexOf('.') === -1) request.uri = path + '.html';
+          return request;
+        }
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        DefaultCacheBehavior:
+          TargetOriginId: web
+          ViewerProtocolPolicy: redirect-to-https
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+          FunctionAssociations:
+            - EventType: viewer-request
+              FunctionARN: !GetAtt BrowserRoutes.FunctionARN
+        CacheBehaviors:
+          - PathPattern: /api/*
+            TargetOriginId: api
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
+        Origins:
+          - Id: web
+            DomainName: !GetAtt SiteBucket.RegionalDomainName
+            OriginAccessControlId: !Ref WebOriginAccess
+            S3OriginConfig:
+              OriginAccessIdentity: ''
+          - Id: api
+            DomainName: !Sub '${PilotApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}'
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols: [TLSv1.2]
+            OriginCustomHeaders:
+              - HeaderName: X-CC-Pilot-Origin
+                HeaderValue: !Sub '{{resolve:secretsmanager:${OriginSecret}:SecretString}}'
+  SiteBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref SiteBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub '${SiteBucket.Arn}/*'
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}'
+Outputs:
+  SiteBucketName:
+    Value: !Ref SiteBucket
+  PilotUrl:
+    Value: !Sub 'https://${Distribution.DomainName}'
+  DistributionId:
+    Value: !Ref Distribution
+  AuthTableName:
+    Value: !If [CreateTable, !Ref AuthTable, !Ref ExistingAuthTableName]
+  CognitoUserPoolId:
+    Condition: CreateCognito
+    Value: !Ref UserPool
+  CognitoClientId:
+    Condition: CreateCognito
+    Value: !Ref UserPoolClient
+  AuthFunctionName:
+    Value: !Ref AuthFunction
+  OverviewFunctionName:
+    Value: !Ref OverviewFunction
+  DiscoveryFunctionName:
+    Value: !Ref DiscoveryFunction
+  InventoryFunctionName:
+    Value: !Ref InventoryFunction
+  AnalysisFunctionName:
+    Value: !Ref AnalysisFunction
+  IntegrationsFunctionName:
+    Value: !Ref IntegrationsFunction
+  LegacyPilotBffFunctionName:
+    Value: !Ref PilotBff

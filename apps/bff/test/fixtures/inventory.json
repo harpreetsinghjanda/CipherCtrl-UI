@@ -1,0 +1,173 @@
+{
+  "pages": [
+    {
+      "limit": 2,
+      "offset": 0,
+      "response": {
+        "total": 3,
+        "items": [
+          {
+            "id": "9ccf2362-9bff-48ec-893a-774703347af1",
+            "canonical_key": "tls:service.example.invalid:443",
+            "type": "tls_endpoint",
+            "name": "Fixture TLS endpoint",
+            "owner": "Fixture platform",
+            "data_class": "internal",
+            "environment": "test",
+            "application": "Fixture service",
+            "state": "active",
+            "last_seen": "2026-11-20T15:00:00Z",
+            "stub": false,
+            "open_findings": 1,
+            "max_severity": "high",
+            "algorithms": [
+              "RSA"
+            ]
+          },
+          {
+            "id": "b7524790-483e-4241-9c79-583014939648",
+            "canonical_key": "certificate:fixture-service",
+            "type": "certificate",
+            "name": "Fixture service certificate",
+            "owner": "Fixture platform",
+            "data_class": "internal",
+            "environment": "test",
+            "application": "Fixture service",
+            "state": "active",
+            "last_seen": "2026-11-21T09:00:00Z",
+            "stub": false,
+            "open_findings": 0,
+            "max_severity": null,
+            "algorithms": [
+              "ECDSA"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "limit": 2,
+      "offset": 2,
+      "response": {
+        "total": 3,
+        "items": [
+          {
+            "id": "6b686965-8d1c-45f9-828e-a75942782edc",
+            "canonical_key": "key:fixture-referenced",
+            "type": "key",
+            "name": "Fixture referenced key",
+            "owner": "unknown",
+            "data_class": "unknown",
+            "environment": "test",
+            "application": "unknown",
+            "state": "stale",
+            "last_seen": "2026-11-19T10:00:00Z",
+            "stub": true,
+            "open_findings": 0,
+            "algorithms": []
+          }
+        ]
+      }
+    },
+    {
+      "limit": 2,
+      "offset": 4,
+      "response": {
+        "total": 3,
+        "items": []
+      }
+    }
+  ],
+  "details": [
+    {
+      "id": "9ccf2362-9bff-48ec-893a-774703347af1",
+      "canonical_key": "tls:service.example.invalid:443",
+      "type": "tls_endpoint",
+      "name": "Fixture TLS endpoint",
+      "owner": "Fixture platform",
+      "data_class": "internal",
+      "environment": "test",
+      "state": "active",
+      "last_seen": "2026-11-20T15:00:00Z",
+      "first_seen": "2026-11-10T08:00:00Z",
+      "attributes": {},
+      "algorithms": [
+        {
+          "role": "key_exchange",
+          "raw_name": "RSA",
+          "key_size": 2048,
+          "algorithm": "RSA",
+          "kind": "classical",
+          "evidence": {},
+          "source": "Fixture TLS scanner"
+        }
+      ],
+      "links": [
+        {
+          "kind": "serves_certificate",
+          "basis": "fingerprint_match",
+          "direction": "outgoing",
+          "other_id": "b7524790-483e-4241-9c79-583014939648",
+          "other_name": "Fixture service certificate",
+          "other_type": "certificate",
+          "manual_link_id": null
+        }
+      ],
+      "findings": [
+        {
+          "id": "da849150-890b-4e4d-944e-a6db8cb3d47a",
+          "role": "key_exchange",
+          "algorithm_name": "RSA",
+          "key_size": 2048,
+          "severity": "high",
+          "state": "open",
+          "message": "Example policy finding for fixture verification.",
+          "policy": "Fixture policy"
+        }
+      ]
+    },
+    {
+      "id": "b7524790-483e-4241-9c79-583014939648",
+      "canonical_key": "certificate:fixture-service",
+      "type": "certificate",
+      "name": "Fixture service certificate",
+      "owner": "Fixture platform",
+      "data_class": "internal",
+      "environment": "test",
+      "state": "active",
+      "last_seen": "2026-11-21T09:00:00Z",
+      "first_seen": "2026-11-10T08:00:00Z",
+      "attributes": {
+        "not_after": "2027-02-01T00:00:00Z"
+      },
+      "algorithms": [
+        {
+          "role": "signature",
+          "raw_name": "ECDSA",
+          "key_size": null,
+          "algorithm": "ECDSA",
+          "evidence": {},
+          "source": "Fixture certificate inventory"
+        }
+      ],
+      "links": [],
+      "findings": []
+    },
+    {
+      "id": "6b686965-8d1c-45f9-828e-a75942782edc",
+      "canonical_key": "key:fixture-referenced",
+      "type": "key",
+      "name": "Fixture referenced key",
+      "owner": "unknown",
+      "data_class": "unknown",
+      "environment": "test",
+      "state": "stale",
+      "last_seen": "2026-11-19T10:00:00Z",
+      "first_seen": "2026-11-10T08:00:00Z",
+      "attributes": {},
+      "algorithms": [],
+      "links": [],
+      "findings": []
+    }
+  ]
+}

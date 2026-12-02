@@ -1,0 +1,20 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "properties": [{ "name": "cipherctrl:fixture", "value": "true" }]
+  },
+  "components": [
+    {
+      "bom-ref": "fixture:aes-128-gcm",
+      "type": "cryptographic-asset",
+      "name": "AES-128-GCM",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": { "primitive": "ae", "mode": "gcm", "parameterSetIdentifier": "128" }
+      }
+    }
+  ]
+}

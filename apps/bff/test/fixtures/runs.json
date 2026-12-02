@@ -1,0 +1,45 @@
+[
+  {
+    "id": "c47f1ad1-ae44-4334-8893-7f250b08587a",
+    "source_id": "40c59d7e-fec1-448a-b164-46c4760d25f1",
+    "source_name": "Fixture network",
+    "surface": "Network",
+    "status": "completed",
+    "trigger": "scheduled",
+    "started_at": "2026-11-23T09:00:00Z",
+    "finished_at": "2026-11-23T09:05:00Z",
+    "record_count": 12,
+    "quarantined_count": 0,
+    "complete": true,
+    "error_count": 0
+  },
+  {
+    "id": "16d69f42-ff46-4ced-ac98-f7efa4f1b202",
+    "source_id": "0abc1dba-b2ed-4d47-acc0-52366c6b7ea6",
+    "source_name": "Fixture code",
+    "surface": "Code",
+    "status": "running",
+    "trigger": "manual",
+    "started_at": "2026-11-24T11:00:00Z",
+    "finished_at": null,
+    "record_count": 0,
+    "quarantined_count": 0,
+    "complete": false,
+    "error_count": 0
+  },
+  {
+    "id": "33e2f9b2-7a8f-41d8-a23a-96a7a065a5b1",
+    "source_id": "40c59d7e-fec1-448a-b164-46c4760d25f1",
+    "source_name": "Fixture network",
+    "surface": "Network",
+    "status": "failed",
+    "trigger": "manual",
+    "started_at": "2026-11-22T08:00:00Z",
+    "finished_at": "2026-11-22T08:02:00Z",
+    "record_count": 2,
+    "quarantined_count": 1,
+    "complete": false,
+    "error_count": 1,
+    "error": "Synthetic connector diagnostic"
+  }
+]

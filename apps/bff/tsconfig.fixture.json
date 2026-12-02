@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "resolveJsonModule": true,
+    "outDir": "../../dist/apps/bff-fixture"
+  },
+  "include": ["fixture/**/*.ts"]
+}

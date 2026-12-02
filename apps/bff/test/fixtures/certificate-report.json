@@ -1,0 +1,23 @@
+[
+  {
+    "asset_id": "b7524790-483e-4241-9c79-583014939648",
+    "certificate_name": "Fixture service certificate",
+    "expires_at": "2026-11-20T00:00:00Z",
+    "public_key_algorithm": "ECDSA",
+    "signature_algorithm": "ECDSA-SHA256"
+  },
+  {
+    "asset_id": "859d4415-9b6d-4695-a002-c70fa2c47bc7",
+    "certificate_name": "Fixture gateway, \"edge\"",
+    "expires_at": "2027-02-22T00:00:00Z",
+    "public_key_algorithm": "RSA",
+    "signature_algorithm": "SHA256withRSA"
+  },
+  {
+    "asset_id": "1cb90a67-8324-4e3c-bde4-ee1b020493ab",
+    "certificate_name": "Fixture certificate with unknown expiry",
+    "expires_at": null,
+    "public_key_algorithm": null,
+    "signature_algorithm": null
+  }
+]

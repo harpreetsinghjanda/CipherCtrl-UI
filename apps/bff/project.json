@@ -1,0 +1,53 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "cipherctrl-bff",
+  "projectType": "application",
+  "sourceRoot": "apps/bff/src",
+  "targets": {
+    "lint": {
+      "command": "eslint apps/bff --max-warnings=0"
+    },
+    "typecheck": {
+      "command": "tsc --project apps/bff/tsconfig.test.json --noEmit"
+    },
+    "build": {
+      "command": "tsc --project apps/bff/tsconfig.app.json",
+      "outputs": [
+        "{workspaceRoot}/dist/apps/bff"
+      ]
+    },
+    "serve": {
+      "dependsOn": [
+        "build"
+      ],
+      "continuous": true,
+      "command": "node dist/apps/bff/server.js"
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "outputs": [
+        "{workspaceRoot}/dist/apps/bff-tests"
+      ],
+      "options": {
+        "parallel": false,
+        "commands": [
+          "tsc --project apps/bff/tsconfig.test.json",
+          "node --test \"dist/apps/bff-tests/test/*.test.js\""
+        ]
+      }
+    },
+    "build-fixture": {
+      "command": "tsc --project apps/bff/tsconfig.fixture.json",
+      "outputs": [
+        "{workspaceRoot}/dist/apps/bff-fixture"
+      ]
+    },
+    "serve-fixture": {
+      "dependsOn": [
+        "build-fixture"
+      ],
+      "continuous": true,
+      "command": "node dist/apps/bff-fixture/fixture/server.js"
+    }
+  }
+}
