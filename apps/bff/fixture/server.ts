@@ -4,7 +4,7 @@ import { buildBff } from '../src/app';
 import { loadStandardBffConfig } from '../src/config';
 import { configureLocalPilot } from '../src/cognito-pilot';
 import { loadPlatformApiSettings, PlatformApiClient } from '../src/platform-api';
-import { projectPlatformRunRows } from '../src/discovery-runs';
+import { platformReadModels } from '../src/platform-read-models';
 import type { SectionFlag } from '../src/navigation';
 
 async function start(): Promise<void> {
@@ -29,29 +29,7 @@ async function start(): Promise<void> {
       BFF_FIXTURE_GRAPH: '1', BFF_FIXTURE_RISK: '1' }, Date.now, {
       app,
       permitsFixture: pilot.permitsFixture,
-      ...(platformApi && {
-        overviewIsLive: true,
-        readOverview: async (cookie, signal) => {
-          if (!await pilot.permitsFixture(cookie)) throw new Error('Session is not authorized.');
-          return platformApi!.getOverview(signal);
-        },
-        readRuns: async (cookie, offset, limit, signal) => {
-          if (!await pilot.permitsFixture(cookie)) throw new Error('Session is not authorized.');
-          return projectPlatformRunRows(await platformApi!.getWorkspaceResource('runs', signal, { limit, offset }));
-        },
-        readGraph: async (cookie, signal) => {
-          if (!await pilot.permitsFixture(cookie)) throw new Error('Session is not authorized.');
-          return platformApi!.getWorkspaceResource('graph', signal, { limit: 200 });
-        },
-        readIntegrations: async (cookie, signal) => {
-          if (!await pilot.permitsFixture(cookie)) throw new Error('Session is not authorized.');
-          const [connectors, sources] = await Promise.all([
-            platformApi!.getWorkspaceResource('connectors', signal),
-            platformApi!.getWorkspaceResource('sources', signal),
-          ]);
-          return { connectors, sources };
-        },
-      }),
+      live: platformApi && platformReadModels(platformApi),
     });
     if (platformApi) app.addHook('onClose', () => { platformApi?.close(); });
     await listenLocally(app, config.port);

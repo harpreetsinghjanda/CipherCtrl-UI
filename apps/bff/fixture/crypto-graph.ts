@@ -50,12 +50,14 @@ export function registerCryptoGraph(
           if (typeof item['from'] !== 'string' || typeof item['to'] !== 'string' || typeof item['relation'] !== 'string') {
             return sendPublicError(reply, request.id, 502);
           }
-          if (item['relation'] !== 'uses') continue;
           const from = byId.get(item['from']);
           const to = byId.get(item['to']);
           if (!from || !to) return sendPublicError(reply, request.id, 502);
-          const asset = from['asset_id'] ? from : undefined;
+          const asset = typeof from['asset_id'] === 'string' && from['asset_id'] ? from : undefined;
           const algorithmNode = typeof to['kind'] === 'string' && to['kind'].toLowerCase() === 'algorithm' ? to : undefined;
+          // Platform API labels these edges by use role (for example "key exchange"
+          // or "signs with"), rather than the older generic "uses" relation.
+          if (!asset || !algorithmNode) continue;
           const assetId = asset?.['asset_id'];
           const algorithm = algorithmNode?.['algorithm'] ?? algorithmNode?.['label'];
           const assetLabel = asset?.['label'];

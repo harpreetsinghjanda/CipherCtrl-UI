@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { test } from 'node:test';
+import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
+import { configurePilot } from '../src/cognito-pilot';
 import { loadCognitoSmoke } from '../src/cognito-smoke';
 
-test('smoke mode is development-only and verifies signed Cognito tokens and nonce', async () => {
+test('smoke mode is development-only and verifies signed Cognito tokens and nonce', async t => {
   assert.equal(loadCognitoSmoke({}), undefined);
   assert.throws(() => loadCognitoSmoke({ BFF_COGNITO_SMOKE: '1', NODE_ENV: 'production' }));
   assert.throws(() => loadCognitoSmoke({ BFF_COGNITO_SMOKE: '1', NODE_ENV: 'development' }));
@@ -22,11 +24,12 @@ test('smoke mode is development-only and verifies signed Cognito tokens and nonc
   }
   let access = jwt({ client_id: clientId, token_use: 'access' });
   const id = jwt({ aud: clientId, token_use: 'id', nonce: 'expected' });
+  const send: typeof fetch = async url => String(url).endsWith('/oauth2/token')
+    ? Response.json({ token_type: 'Bearer', access_token: access, id_token: id })
+    : Response.json({ keys: [key] });
   const options = loadCognitoSmoke({
     NODE_ENV: 'development', BFF_COGNITO_SMOKE: '1', BFF_COGNITO_CLIENT_SECRET: 'test-only',
-  }, async url => String(url).endsWith('/oauth2/token')
-    ? Response.json({ token_type: 'Bearer', access_token: access, id_token: id })
-    : Response.json({ keys: [key] }));
+  }, send);
   assert.ok(options);
   const input = { code: 'code', verifier: 'pkce', nonce: 'expected', signal: new AbortController().signal };
   assert.deepEqual(await options.completeLogin(input), { verified: true });
@@ -37,4 +40,20 @@ test('smoke mode is development-only and verifies signed Cognito tokens and nonc
   assert.equal(await options.completeLogin(input), undefined);
   access = jwt({ client_id: clientId, token_use: 'access' }).replace(/\.[^.]+$/, '.invalid');
   assert.equal(await options.completeLogin(input), undefined);
+
+  t.mock.method(globalThis, 'fetch', send);
+  const write = t.mock.method(DynamoDBClient.prototype, 'send', async () => ({}));
+  const pilot = configurePilot({
+    BFF_COGNITO_CLIENT_SECRET: 'test-only', BFF_AUTH_TABLE: 'test-table',
+  }, 'http://localhost:4200/api/auth/callback');
+  for (const groups of [undefined, 'CipherCtrlAnalysts', ['Other'], ['CipherCtrlAnalysts', 1]]) {
+    access = jwt({ client_id: clientId, token_use: 'access', 'cognito:groups': groups });
+    assert.equal(await pilot.login.completeLogin(input), undefined);
+  }
+  assert.equal(write.mock.callCount(), 0);
+  access = jwt({ client_id: clientId, token_use: 'access', 'cognito:groups': ['Other', 'CipherCtrlAnalysts'] });
+  const session = await pilot.login.completeLogin(input);
+  assert.ok(session && 'sessionCookie' in session);
+  assert.equal(write.mock.callCount(), 1);
+
 });

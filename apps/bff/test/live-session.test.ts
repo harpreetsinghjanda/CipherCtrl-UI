@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createLiveSessionService, type LiveSession, type LiveSessionStore } from '../src/live-session';
+import { pilotIssuer } from '../src/cognito-smoke';
 import { registerPilotSessionRoutes } from '../src/cognito-pilot';
 import { buildBff } from '../src/app';
 import { loadBffConfig } from '../src/config';
@@ -8,8 +9,22 @@ import { getFixtureAsset, listFixtureAssets } from '../fixture/inventory';
 import { buildFixtureBff } from '../fixture/app';
 import type { SectionFlag } from '../src/navigation';
 
+const cognitoAuthorization = { group: 'CipherCtrlAnalysts', issuer: pilotIssuer };
 const minute = 60_000;
 const identity = { subjectID: 'analyst', role: 'analyst', displayName: 'Analyst', workspaceIds: ['workspace'] };
+
+test('local HTTP sessions use a host-only cookie that can be read and cleared', async () => {
+  const sessions = createLiveSessionService(testStore(), {}, () => 0, true);
+  const issued = await sessions.issue(identity, 'access-token', minute);
+  assert.ok(issued);
+  assert.match(issued.sessionCookie, /^cc_local_session=[\w-]+; Path=\/; Max-Age=60; HttpOnly; SameSite=Lax$/);
+  const cookie = issued.sessionCookie.split(';')[0];
+  const session = await sessions.read(cookie);
+  assert.equal(session?.subjectID, identity.subjectID);
+  assert.equal(await sessions.signOut(cookie, session?.csrfToken), true);
+  assert.equal(await sessions.read(cookie), undefined);
+  assert.equal(sessions.expiredCookie(), 'cc_local_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax');
+});
 
 test('Cognito pilot fixture exposes all delivered read routes behind the same session', async t => {
   const sessions = createLiveSessionService(testStore(), {}, () => 0);
@@ -17,7 +32,7 @@ test('Cognito pilot fixture exposes all delivered read routes behind the same se
   const sections = new Set<SectionFlag>(['nav.overview', 'nav.discovery', 'nav.cryptobom', 'nav.graph', 'nav.reports', 'nav.risk', 'nav.integrations']);
   const env = {
     ...Object.fromEntries([...sections].map(section => ['BFF_FLAG_' + section.replace('.', '_').toUpperCase(), 'true'])),
-    BFF_COGNITO_PILOT_SUBJECT: identity.subjectID, BFF_FIXTURE_GRAPH: '1', BFF_FIXTURE_RISK: '1',
+    BFF_FIXTURE_GRAPH: '1', BFF_FIXTURE_RISK: '1',
   };
   registerPilotSessionRoutes(app, sessions, env, undefined, sections);
   let reads = 0;
@@ -27,7 +42,7 @@ test('Cognito pilot fixture exposes all delivered read routes behind the same se
     return session?.subjectID === identity.subjectID && session.workspaceId === 'pilot-workspace';
   } });
   t.after(() => app.close());
-  const issued = await sessions.issue({ ...identity, workspaceIds: ['pilot-workspace'] }, 'token', minute);
+  const issued = await sessions.issue({ ...identity, workspaceIds: ['pilot-workspace'], cognitoAuthorization }, 'token', minute);
   assert.ok(issued);
   const host = 'localhost:4200';
   const headers = { host, cookie: issued.sessionCookie.split(';')[0] };
@@ -105,9 +120,9 @@ test('uses configurable limits and invalidates a session across service instance
 test('pilot session returns no tokens and sign-out invalidates the session before Cognito redirect', async t => {
   const sessions = createLiveSessionService(testStore(), {}, () => 0);
   const app = buildBff(loadBffConfig({ BFF_LOG_LEVEL: 'silent' }));
-  registerPilotSessionRoutes(app, sessions, { BFF_COGNITO_PILOT_SUBJECTS: identity.subjectID });
+  registerPilotSessionRoutes(app, sessions, {});
   t.after(() => app.close());
-  const issued = await sessions.issue(identity, 'private-access-token', minute);
+  const issued = await sessions.issue({ ...identity, workspaceIds: ['pilot-workspace'], cognitoAuthorization }, 'private-access-token', minute);
   assert.ok(issued);
   const headers = { host: 'localhost:4200', cookie: issued.sessionCookie.split(';')[0] };
   const read = await app.inject({ url: '/api/session', headers });
@@ -129,19 +144,18 @@ test('pilot session returns no tokens and sign-out invalidates the session befor
   assert.equal(target.searchParams.get('logout_uri'), 'http://localhost:4200/login');
 });
 
-test('Cognito pilot fixture grants only read-only CryptoBOM to the configured subject and workspace', async t => {
+test('Cognito pilot fixture grants read-only CryptoBOM to an analyst in the pilot workspace', async t => {
   const sessions = createLiveSessionService(testStore(), {}, () => 0);
   const app = buildBff(loadBffConfig({ BFF_LOG_LEVEL: 'silent' }));
   const disabled = buildBff(loadBffConfig({ BFF_LOG_LEVEL: 'silent' }));
   const inventory = { list: listFixtureAssets, detail: getFixtureAsset, filterOptions: undefined };
-  const env = { BFF_COGNITO_PILOT_SUBJECT: identity.subjectID };
-  registerPilotSessionRoutes(app, sessions, { ...env, BFF_FLAG_NAV_CRYPTOBOM: 'true' }, inventory);
-  registerPilotSessionRoutes(disabled, sessions, env, inventory);
+  registerPilotSessionRoutes(app, sessions, { BFF_FLAG_NAV_CRYPTOBOM: 'true' }, inventory);
+  registerPilotSessionRoutes(disabled, sessions, {}, inventory);
   t.after(async () => { await app.close(); await disabled.close(); });
   const host = 'localhost:4200';
   assert.equal((await app.inject({ url: '/api/assets', headers: { host } })).statusCode, 401);
   const makeHeaders = async (workspaceId: string, subjectID = identity.subjectID) => {
-    const issued = await sessions.issue({ ...identity, subjectID, workspaceIds: [workspaceId] }, 'test-token', minute);
+    const issued = await sessions.issue({ ...identity, subjectID, workspaceIds: [workspaceId], cognitoAuthorization }, 'test-token', minute);
     assert.ok(issued);
     return { host, cookie: issued.sessionCookie.split(';')[0] };
   };
@@ -158,7 +172,7 @@ test('Cognito pilot fixture grants only read-only CryptoBOM to the configured su
   assert.equal(detail.json().id, id);
   assert.equal((await app.inject({ method: 'POST', url: '/api/assets', headers })).statusCode, 404);
   assert.equal((await app.inject({ url: '/api/assets', headers: await makeHeaders('other-workspace') })).statusCode, 403);
-  assert.equal((await app.inject({ url: '/api/assets', headers: await makeHeaders('pilot-workspace', 'other-user') })).statusCode, 403);
+  assert.equal((await app.inject({ url: '/api/assets', headers: await makeHeaders('pilot-workspace', 'other-user') })).statusCode, 200);
 });
 
 test('hosted sign-out uses the configured Cognito client and public origin', async t => {
@@ -178,4 +192,28 @@ test('hosted sign-out uses the configured Cognito client and public origin', asy
   assert.equal(location.pathname, '/logout');
   assert.equal(location.searchParams.get('client_id'), 'fresh-client');
   assert.equal(location.searchParams.get('logout_uri'), origin + '/login');
+});
+
+test('group authorization rejects legacy sessions and sessions from a different group or issuer', async t => {
+  const sessions = createLiveSessionService(testStore(), {}, () => 0);
+  const app = buildBff(loadBffConfig({ BFF_LOG_LEVEL: 'silent' }));
+  const group = 'CipherCtrlAnalysts';
+  const issuer = 'https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_F6ZhzT3iW';
+  registerPilotSessionRoutes(app, sessions, {
+    BFF_COGNITO_ISSUER: issuer,
+  });
+  t.after(() => app.close());
+  for (const [subjectID, cognitoAuthorization, status] of [
+    ['new-user', { group, issuer }, 200],
+    ['legacy-user', undefined, 401],
+    ['legacy-user', { group: 'Other', issuer }, 401],
+    ['legacy-user', { group, issuer: 'https://other.example' }, 401],
+  ] as const) {
+    const issued = await sessions.issue({ ...identity, workspaceIds: ['pilot-workspace'], subjectID, cognitoAuthorization }, 'test-token', minute);
+    assert.ok(issued);
+    const headers = { host: 'localhost:4200', cookie: issued.sessionCookie.split(';')[0] };
+    const response = await app.inject({ url: '/api/session', headers });
+    assert.equal(response.statusCode, status);
+    assert.doesNotMatch(response.body, /cognitoAuthorization|test-token/);
+  }
 });

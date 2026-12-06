@@ -91,7 +91,9 @@ test('Overview fixture conforms to the original response schema and preserves ex
 
 test('validates against the exact approved OpenAPI 3.1 baseline snapshot', () => {
   assert.equal(baseline.openapi, '3.1.0');
-  assert.equal(createHash('sha256').update(baselineBytes).digest('hex').toUpperCase(), baselineHash);
+  // The approved digest used CRLF. Normalize checkout line endings before hashing.
+  const approvedBytes = baselineBytes.toString('utf8').replace(/\r?\n/g, '\r\n');
+  assert.equal(createHash('sha256').update(approvedBytes).digest('hex').toUpperCase(), baselineHash);
   assert.equal(baseline.paths[listPath].get.responses['200'].content['application/json'].schema.$ref,
     '#/components/schemas/AssetPage');
   assert.equal(baseline.paths[detailPath].get.responses['200'].content['application/json'].schema.$ref,

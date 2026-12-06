@@ -4,7 +4,7 @@ import { registerReportAttachment } from './report-attachment';
 
 interface CbomReportOptions {
   authorize(cookie: string | undefined): Promise<PolicyDecision>;
-  read(): unknown;
+  read(signal: AbortSignal): unknown | Promise<unknown>;
 }
 
 export const cbomFilename = 'cipherctrl-cbom.json';
@@ -22,9 +22,11 @@ export function registerCbomReport(app: FastifyInstance, options: CbomReportOpti
     path: '/api/reports/cbom',
     filename: cbomFilename,
     contentType: 'application/json',
+    // Leave room for JSON escaping and the hosted Lambda response envelope.
+    maxBytes: 3 * 1024 * 1024 - 64 * 1024,
     authorize: options.authorize,
-    serialize: () => {
-      const artifact = options.read();
+    serialize: async signal => {
+      const artifact = await options.read(signal);
       if (!isCbom(artifact)) throw new Error('Invalid CBOM artifact.');
       return JSON.stringify(artifact);
     },

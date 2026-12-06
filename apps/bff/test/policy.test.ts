@@ -130,7 +130,7 @@ test('CBOM download is scoped to the independent Reports flag and fixture sessio
 });
 
 test('CBOM handler returns safe failures for invalid or oversized artifacts', async t => {
-  for (const artifact of [{ ...cbomFixture, specVersion: '1.5' }, { ...cbomFixture, padding: 'x'.repeat(1024 * 1024) }]) {
+  for (const artifact of [{ ...cbomFixture, specVersion: '1.5' }, { ...cbomFixture, padding: 'x'.repeat(3 * 1024 * 1024) }]) {
     const app = buildBff(loadStandardBffConfig({ BFF_LOG_LEVEL: 'silent' }));
     t.after(() => app.close());
     registerCbomReport(app, { authorize: async () => 'permit', read: () => artifact });

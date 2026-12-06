@@ -13,6 +13,18 @@ interface RunSummary {
   record_count: number;
   quarantined_count: number;
   error_count: number;
+  source_id?: string;
+  role?: string;
+  scope?: string;
+  method?: string;
+  resources_attempted?: number;
+  resources_succeeded?: number;
+  resources_failed?: number;
+  assets_created?: number;
+  assets_updated?: number;
+  duration_seconds?: number | null;
+  complete?: boolean;
+  progress?: { stage: string; received: number; handled: number; expected: number | null; percent: number | null } | null;
 }
 
 export function projectPlatformRunRows(response: unknown): readonly RunSummary[] {
@@ -20,11 +32,45 @@ export function projectPlatformRunRows(response: unknown): readonly RunSummary[]
   return response.map(row => {
     if (!row || typeof row !== 'object' || Array.isArray(row)) throw new Error('Invalid Platform API run.');
     const run = row as Record<string, unknown>;
+    const statuses = ['queued', 'running', 'processing', 'completed', 'partial', 'failed'];
     if (typeof run['id'] !== 'string' || typeof run['status'] !== 'string' ||
         typeof run['trigger'] !== 'string' || typeof run['source_name'] !== 'string' ||
         typeof run['started_at'] !== 'string' || !Number.isSafeInteger(run['record_count']) ||
-        !Number.isSafeInteger(run['quarantined_count']) || !Number.isSafeInteger(run['error_count'])) {
+        (run['record_count'] as number) < 0 || !Number.isSafeInteger(run['quarantined_count']) ||
+        (run['quarantined_count'] as number) < 0 || !Number.isSafeInteger(run['error_count']) ||
+        (run['error_count'] as number) < 0) {
       throw new Error('Invalid Platform API run fields.');
+    }
+    if (!statuses.includes(run['status']) || !Number.isFinite(Date.parse(run['started_at']))) throw new Error('Invalid Platform API run status or timestamp.');
+    if (typeof run['finished_at'] === 'string' && !Number.isFinite(Date.parse(run['finished_at']))) throw new Error('Invalid Platform API run finish time.');
+    const optionalCount = (field: string) => {
+      const value = run[field];
+      if (value === undefined) return undefined;
+      if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error('Invalid Platform API run count.');
+      return value;
+    };
+    const progress = run['progress'];
+    let projectedProgress: RunSummary['progress'];
+    if (progress === null) projectedProgress = null;
+    else if (progress !== undefined) {
+      if (!progress || typeof progress !== 'object' || Array.isArray(progress)) throw new Error('Invalid Platform API progress.');
+      const item = progress as Record<string, unknown>;
+      const stage = item['stage'];
+      const expected = item['expected'];
+      const percent = item['percent'];
+      if (typeof stage !== 'string' || !['queued', 'collecting', 'processing', 'finished'].includes(stage) ||
+          !Number.isSafeInteger(item['received']) || (item['received'] as number) < 0 ||
+          !Number.isSafeInteger(item['handled']) || (item['handled'] as number) < 0 ||
+          !(expected === null || (Number.isSafeInteger(expected) && (expected as number) >= 0)) ||
+          !(percent === null || (Number.isInteger(percent) && (percent as number) >= 0 && (percent as number) <= 100))) {
+        throw new Error('Invalid Platform API progress fields.');
+      }
+      projectedProgress = { stage, received: item['received'] as number, handled: item['handled'] as number,
+        expected: expected as number | null, percent: percent as number | null };
+    }
+    const duration = run['duration_seconds'];
+    if (duration !== undefined && duration !== null && (!Number.isSafeInteger(duration) || (duration as number) < 0)) {
+      throw new Error('Invalid Platform API run duration.');
     }
     return {
       id: run['id'], status: run['status'], trigger: run['trigger'], source_name: run['source_name'],
@@ -33,6 +79,15 @@ export function projectPlatformRunRows(response: unknown): readonly RunSummary[]
       finished_at: typeof run['finished_at'] === 'string' || run['finished_at'] === null ? run['finished_at'] : null,
       record_count: run['record_count'] as number, quarantined_count: run['quarantined_count'] as number,
       error_count: run['error_count'] as number,
+      ...(typeof run['source_id'] === 'string' && { source_id: run['source_id'] }),
+      ...(run['role'] === 'discovery' || run['role'] === 'context' ? { role: run['role'] } : {}),
+      ...(typeof run['scope'] === 'string' && { scope: run['scope'].slice(0, 512) }),
+      ...(typeof run['method'] === 'string' && { method: run['method'].slice(0, 128) }),
+      ...(['resources_attempted', 'resources_succeeded', 'resources_failed', 'assets_created', 'assets_updated'] as const)
+        .reduce<Record<string, number>>((acc, field) => { const value = optionalCount(field); if (value !== undefined) acc[field] = value; return acc; }, {}),
+      ...(duration !== undefined && { duration_seconds: duration as number | null }),
+      ...(typeof run['complete'] === 'boolean' && { complete: run['complete'] }),
+      ...(projectedProgress !== undefined && { progress: projectedProgress }),
     };
   });
 }
@@ -74,8 +129,11 @@ export function registerDiscoveryRuns(app: FastifyInstance, options: DiscoveryRu
       return {
         items: rows.slice(0, limit).map(({
           id, status, trigger, source_name, surface, started_at, finished_at, record_count, quarantined_count, error_count,
+          source_id, role, scope, method, resources_attempted, resources_succeeded, resources_failed,
+          assets_created, assets_updated, duration_seconds, complete, progress,
         }) => ({ id, status, trigger, source_name, surface, started_at, finished_at: finished_at ?? null,
-          record_count, quarantined_count, error_count })),
+          record_count, quarantined_count, error_count, source_id, role, scope, method, resources_attempted,
+          resources_succeeded, resources_failed, assets_created, assets_updated, duration_seconds, complete, progress })),
         has_next: rows.length > limit && offset + limit <= maxOffset,
       };
     } catch {

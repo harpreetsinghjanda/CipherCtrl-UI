@@ -1,9 +1,9 @@
 import type { FastifyInstance } from 'fastify';
-import { assetIdPattern } from './asset-id';
+import { normalizeAssetId } from './asset-id';
 import { sendPublicError } from './errors';
 import type { PolicyDecision } from './policy';
 
-interface AssetDetailRecord {
+export interface AssetDetailRecord {
   readonly id: string;
   readonly name: string;
   readonly type: string;
@@ -37,14 +37,14 @@ interface AssetDetailRecord {
 
 interface AssetDetailOptions {
   authorize(cookie: string | undefined, assetId: string): Promise<PolicyDecision>;
-  read(assetId: string): AssetDetailRecord | undefined;
+  read(assetId: string, signal: AbortSignal): AssetDetailRecord | undefined | Promise<AssetDetailRecord | undefined>;
 }
 
 export function registerAssetDetail(app: FastifyInstance, options: AssetDetailOptions): void {
   app.get<{ Params: { assetId: string } }>('/api/assets/:assetId', async (request, reply) => {
     reply.header('cache-control', 'no-store');
-    const assetId = request.params.assetId.toLowerCase();
-    if (!assetIdPattern.test(assetId) || Object.keys(request.query ?? {}).length > 0) {
+    const assetId = normalizeAssetId(request.params.assetId);
+    if (!assetId || Object.keys(request.query ?? {}).length > 0) {
       return sendPublicError(reply, request.id, 400);
     }
 
@@ -54,16 +54,18 @@ export function registerAssetDetail(app: FastifyInstance, options: AssetDetailOp
       return sendPublicError(reply, request.id, decision === 'unauthenticated' ? 401 : decision === 'unavailable' ? 503 : 404);
     }
 
+    const timeout = AbortSignal.timeout(7000);
     try {
-      const asset = options.read(assetId);
+      const asset = await options.read(assetId, AbortSignal.any([request.signal, timeout]));
       if (!asset) return sendPublicError(reply, request.id, 404);
       if (asset.id !== assetId) return sendPublicError(reply, request.id, 502);
 
       const links = [];
       for (const { kind, direction, other_id, other_name, other_type } of asset.links) {
         if (request.signal.aborted) return reply;
-        if (assetIdPattern.test(other_id) && await options.authorize(cookie, other_id) === 'permit') {
-          links.push({ kind, direction, other_id, other_name, other_type });
+        const linkedId = normalizeAssetId(other_id);
+        if (linkedId && await options.authorize(cookie, linkedId) === 'permit') {
+          links.push({ kind, direction, other_id: linkedId, other_name, other_type });
         }
       }
 
@@ -90,7 +92,8 @@ export function registerAssetDetail(app: FastifyInstance, options: AssetDetailOp
         })),
       };
     } catch {
-      return sendPublicError(reply, request.id, 502);
+      if (request.signal.aborted) return reply;
+      return sendPublicError(reply, request.id, timeout.aborted ? 504 : 502);
     }
   });
 }

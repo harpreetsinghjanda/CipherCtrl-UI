@@ -4,17 +4,17 @@
 
 Complete the live, authenticated data path from the existing UI through the domain BFF Lambdas to CipherCtrl-Plane. Preserve the Cognito-backed BFF session boundary, use a least-privilege workspace API key for upstream calls, and ensure every live UI value is supported by a documented API field and a verified BFF projection.
 
-**Status:** In progress. Overview, Discovery runs, Graph, and Integrations read adapters are implemented. The local API auth contract and credentials still need validation; Discovery asset tabs, Inventory, Reports, and deployed live verification remain pending.
+**Status:** Supported live read routes are implemented. The local API advertises bearer auth, and an in-process BFF probe using the local reader key returned `200` for Overview, Graph, Discovery runs and supported asset tabs, Integrations, Inventory list, Risk list, and both reports. The local workspace was empty for detail probes, so those paths were exercised with contract-shaped responses. Populated browser and deployed AWS verification remain open. See the [live read contracts](../spec/SPEC-live-inventory-risk-reports.md).
 
 ## Current state
 
 - API Gateway routes are divided across Auth, Overview, Discovery, Inventory, Analysis, and Integrations Lambdas. `PilotBff` remains the unrouted rollback target.
 - Cognito authorization-code login, subject allowlisting, and DynamoDB-backed BFF sessions are implemented.
 - Overview can opt into `GET /v1/workspaces/{workspace}/reports/overview` using a manually created workspace `reader` key read from Secrets Manager. It projects the visible aggregates, quantum status rows, algorithms, and expiring certificate rows through explicit field transforms.
-- Discovery runs can opt into `GET /v1/workspaces/{workspace}/runs`, with bounded pagination and a safe BFF field projection. Other Discovery tabs fail closed in live mode.
+- Discovery runs can opt into `GET /v1/workspaces/{workspace}/runs`, with bounded pagination and a safe BFF field projection. Code, Network, and Cloud & KMS use live adapters. IAM and Infrastructure fail closed in live mode.
 - Graph can opt into `/graph`, retaining directed asset-to-algorithm `uses` relations and upstream truncation. Integrations can opt into `/connectors` and `/sources`; the BFF strips source config and credential metadata.
-- Inventory and Reports remain fixture-backed pending UI/API contract review. No upstream writes are connected.
-- The API source was updated to document `WorkspaceApiKey` as an alternative to the `cc_session` cookie on non-admin workspace operations. However, the running `http://localhost:8000/v1/openapi.json` currently advertises only `APIKeyCookie` on the tenant read operations. Restart or update that API process and run its focused docs tests before live auth can be verified.
+- Inventory, Risk, and both report downloads use live adapters with Cognito session and feature gates.
+- The API source was updated to document `WorkspaceApiKey` as an alternative to the `cc_session` cookie on non-admin workspace operations. The running local OpenAPI now advertises `WorkspaceApiKey` on workspace reads. The focused API docs test run remains open.
 - The BFF local Cognito pilot permits this HTTP loopback origin for live API reads; hosted Lambda configuration still requires HTTPS.
 - Automatic API-key provisioning and Cognito-user to API-user identity linking remain out of scope.
 
@@ -119,11 +119,11 @@ Implement as small slices through `DiscoveryFunction`:
 
 ## Verification record
 
-- BFF suite: 74 tests passed, including Overview transforms, Discovery run paging, Graph edge projection/truncation, and Integrations redaction.
+- BFF suite: 76 tests passed, including the live read route registration, authorization, Discovery and Inventory projections, Risk factors, and CSV export.
 - TypeScript: application and fixture BFF projects compiled successfully. The Next.js static export and type check completed during `npm run build:aws`.
 - SAM: basic template validation passed. `sam validate --lint` reports W1030 on the exact secret ARN `Ref` because the parameter's default is blank; its allowed pattern requires a Secrets Manager ARN for live deployments. SAM packaging reached `NpmCI` but failed with npm's `Exit handler never called` error, so the complete AWS artifact is not verified.
-- Local API: `http://localhost:8000/v1/openapi.json` responds, but currently advertises only `APIKeyCookie` on Overview, runs, graph, connectors, and sources. The BFF sends a workspace bearer key; restart/update the API server to the revision that publishes `WorkspaceApiKey` before attempting live route calls.
-- Live route verification: pending API workspace slug, raw-key secret ARN, and an API process exposing the bearer security contract. Do not enable live mode against the currently advertised contract.
+- Local API: OpenAPI advertises `WorkspaceApiKey` on Overview. A direct authorized Overview request returned `200`. The updated BFF was exercised in-process against that API using the workspace reader key. The test session was injected for this probe.
+- Hosted and browser acceptance: pending a reachable HTTPS environment, populated representative records, and a deployment smoke test.
 
 ## Blockers and external inputs
 

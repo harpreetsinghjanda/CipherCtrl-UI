@@ -1,0 +1,69 @@
+{
+  "demo": true,
+  "migrationProjects": [
+    {
+      "id": "demo-migration-payments",
+      "name": "[UI Seed] Payments TLS upgrade",
+      "programme": "Local PQC rollout",
+      "appId": "demo-payments",
+      "track": "Key establishment",
+      "current": "RSA key transport",
+      "target": "Hybrid key establishment",
+      "phase": 3,
+      "owner": "Fixture Engineering",
+      "targetDate": "2030-03-15",
+      "approval": "Approved",
+      "progress": 45,
+      "effortWeeks": 6,
+      "libraryCompatibility": "Upgrade required",
+      "infraReadiness": 70
+    },
+    {
+      "id": "demo-migration-archive",
+      "name": "[UI Seed] Archive signing review",
+      "programme": "Local PQC rollout",
+      "appId": "demo-archive",
+      "track": "Digital signatures",
+      "current": "RSA-2048",
+      "target": "ML-DSA-65",
+      "phase": 1,
+      "owner": "Fixture Operations",
+      "targetDate": "2030-06-15",
+      "approval": "Draft",
+      "progress": 0,
+      "effortWeeks": 3,
+      "libraryCompatibility": "Not supported",
+      "infraReadiness": 20
+    }
+  ],
+  "iamFindings": [
+    {
+      "id": "demo-iam-payments",
+      "provider": "Example identity provider",
+      "integration": "[UI Seed] Payments federation",
+      "protocol": "SAML 2.0",
+      "signingAlg": "RSA",
+      "keySize": 2048,
+      "certId": null,
+      "federation": "Workforce",
+      "tokenLifetime": "1 hour",
+      "appId": "demo-payments",
+      "assetId": "demo-iam-asset"
+    }
+  ],
+  "infrastructureFindings": [
+    {
+      "id": "demo-infra-payments",
+      "host": "payments.example.test",
+      "kind": "Container",
+      "os": "Example Linux",
+      "library": "OpenSSL",
+      "version": "1.0.2",
+      "protocols": ["TLS 1.2"],
+      "supported": false,
+      "runtimeEvidence": "Synthetic runtime library record",
+      "appId": "demo-payments",
+      "assetId": "demo-infra-asset"
+    }
+  ]
+}

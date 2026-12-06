@@ -4,13 +4,13 @@
 
 Connect the hosted BFF to the platform API with a server-side, workspace-scoped credential while preserving Cognito authentication for browser users. The BFF must authorize every browser request independently, select an allowlisted upstream workspace, and call the API using a least-privilege API key.
 
-**Status:** In progress. The protected Overview path and API OpenAPI workspace-key scheme are implemented; remaining data domains and API contract verification are pending.
+**Status:** Supported live read domains are wired. Platform API OpenAPI tests and hosted/browser acceptance remain open. See the [completion plan](plan-platform-api-integration-completion.md).
 
 **Completion plan:** [BFF to Platform API integration completion plan](plan-platform-api-integration-completion.md) contains the ordered remaining work, acceptance criteria, and external blockers.
 
 ## Repository analysis
 
-The API project at `G:\Cipherctrl\Harpreet\CipherCtrl-Plane\services\platform-api` already has two distinct authentication flows:
+The API project at `../CipherCtrl-Plane/services/platform-api` already has two distinct authentication flows:
 
 1. **Human browser session:** `POST /v1/auth/login` accepts workspace, username, and password; successful login sets an `HttpOnly` `cc_session` cookie and returns identity fields (`username`, `display_name`, `role`, `workspace`). The default session TTL is 12 hours. `Secure` is configuration-controlled and defaults to false. `/v1/auth/me` returns the same identity shape without a session-expiry timestamp.
 2. **Workspace machine key:** an API administrator can create a key with `POST /v1/workspaces/{workspace}/api-keys`. Keys are restricted to `reader` or `analyst`, may expire within 1–365 days, and are returned only once. The API stores key hashes, checks expiry/revocation/role/workspace on requests, and accepts `Authorization: Bearer cck_<workspace>.<secret>` on tenant routes. Rotate invalidates the old key immediately; revoke disables it immediately.
@@ -51,7 +51,7 @@ There was an API contract documentation gap: the code accepts workspace API keys
 2. **Update API OpenAPI/docs:** make workspace API-key bearer auth explicit on the supported tenant operations and keep admin key management session-only. Add API-side documentation contract checks.
 3. **Provision a key manually:** using an API administrator's authenticated session, create a uniquely named BFF `reader` key for the target workspace with a finite expiry (recommended 90–180 days, maximum 365). The API returns the secret once; store the complete key in Secrets Manager. Do not automate key creation or connect Cognito subjects to API users in this phase.
 4. **Implement BFF upstream transport:** a focused client now validates HTTPS origin/workspace configuration, retrieves the key from Secrets Manager, sends bounded requests, and rejects oversized/invalid JSON responses. It is wired to Overview with a limited projection; extend validation and projection as each domain is integrated.
-5. **Wire read domains:** remaining Discovery, Graph, Integrations, inventory, and report upstream calls are pending according to [the UI/BFF/API mapping spec](../spec/SPEC-ui-bff-data-mapping.md). Retain current public `/api/*` contracts where possible and document approved changes.
+5. **Wire read domains:** Overview, supported Discovery tabs, Graph, Integrations, Inventory, Risk, and both report downloads have live mappings. IAM and Infrastructure need a supported API contract. See the [live read contracts](../spec/SPEC-live-inventory-risk-reports.md).
 6. **Update SAM/IAM/deployment docs:** Overview now accepts non-secret origin/workspace mapping parameters and has exact secret read permission; deployment instructions document secret preparation and live mode. Add the same narrowly scoped configuration to each data Lambda only as that domain is wired, then confirm API reachability from Lambda.
 7. **Verify and deploy:** validation/build/runtime checks and a non-production deployment remain pending. Verify mock/live selection, API key scope, authorization, upstream projections, failure behavior, and CloudWatch redaction before enabling production live mode.
 

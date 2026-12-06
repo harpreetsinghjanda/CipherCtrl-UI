@@ -3,7 +3,7 @@
     "title": "CipherCtrl-Plane API",
     "openapi": "3.1.0",
     "version": "0.1.0",
-    "providedSchema": "C:/Users/harpreet/Downloads/openapi.json",
+    "providedSchema": "openapi.json",
     "provenance": "All IDs, timestamps, names, and values in this file are synthetic examples. They are shaped from the supplied OpenAPI response schemas; they are not production data."
   },
   "responses": {

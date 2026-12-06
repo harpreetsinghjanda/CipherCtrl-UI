@@ -6,7 +6,6 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 
-export const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 export const controlClass = 'h-8 max-w-full rounded-md border border-input bg-background px-2 text-sm'
 export const linkClass = 'font-medium text-primary underline underline-offset-4'
 export const tabsClass = 'flex flex-wrap gap-1 rounded-lg border bg-muted/40 p-1'

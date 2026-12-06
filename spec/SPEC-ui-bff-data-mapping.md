@@ -32,10 +32,11 @@ Keep the existing browser routes and domain Lambda ownership. The BFF uses the f
 | `DiscoveryFunction` — `GET /api/discovery/cloud-kms` | `GET /v1/workspaces/{workspace}/keys` (`KeyPage`) | Use `key_state` only as key state, never as rotation. Use `quantum_status` from the API. |
 | `DiscoveryFunction` — `GET /api/discovery/iam` and `/infrastructure` | No dedicated typed response in the supplied schema | Do not return an empty success as if there were no records. Keep these views explicitly unavailable unless the API owner confirms a supported `observations` surface/value and field contract. |
 | `DiscoveryFunction` — `GET /api/discovery/runs` | `GET /v1/workspaces/{workspace}/runs` (`RunOut[]`) | Implemented. Upstream is an array, while browser BFF route is paginated `{items,has_next}`. Request bounded `limit+1`, return only `limit`, compute `has_next`, and preserve nullable `finished_at`. |
-| `AnalysisFunction` — `GET /api/graph` | `GET /v1/workspaces/{workspace}/graph` (`GraphOut`) | Implemented. Project stable asset IDs and directed asset-to-algorithm `uses` edges; set `partial` from `truncated`; reject malformed node references. |
+| `AnalysisFunction` — `GET /api/graph` | `GET /v1/workspaces/{workspace}/graph` (`GraphOut`) | Project stable asset IDs and directed asset-to-algorithm edges, whose relation names describe use roles such as key exchange or signing; set `partial` from `truncated`; reject malformed node references. |
+| `AnalysisFunction` — `GET /api/risk` and `GET /api/risk/applications` | `GET /v1/workspaces/{workspace}/risk/assets`, `/risk/assets/{id}`, and `/risk/applications` | Implemented. The applications route is paged and returns the authorized read-model fields used by Risk and CryptoBOM Applications. |
 | `IntegrationsFunction` — `GET /api/integrations/sources` | `GET /v1/workspaces/{workspace}/connectors` (`ConnectorOut[]`) and `/sources` (`SourceOut[]`) | Implemented safe projection. Project catalogue fields and source `id/name/connector_name/enabled/last_run_at`. `enabled` is not connection health. Do not return `config`, credentials, or secret values. No source mutations are connected. |
 
-`GET /risk/summary`, `/risk/applications`, `/risk/assets`, `/history/readiness`, `/reports/coverage`, `/applications`, and `/findings` are present in the schema and have mock examples where applicable, but are not additional calls required by the current four ported pages unless a visible field or inspected UI consumer is approved to use them. Avoid fetching the same aggregate twice.
+`GET /risk/summary`, `/history/readiness`, `/reports/coverage`, `/applications`, and `/findings` are not additional calls required by the current four ported pages unless a visible field or inspected UI consumer is approved to use them. Avoid fetching the same aggregate twice.
 
 ### Upstream identity, workspace, and failure boundary
 
@@ -85,6 +86,8 @@ The initial route inventory must include the current calls below, verifying thei
 | Shared auth/access | `GET /api/session`, `GET /api/navigation/access`, `GET /api/config/features` |
 
 Include related inventory, risk, and report endpoints only when an inspected consumer in these four areas calls them. Do not add endpoints merely because the source UI called a similarly named tenant API.
+
+The [live Inventory, Risk, and report spec](SPEC-live-inventory-risk-reports.md) defines the remaining implemented read contracts and details the Discovery field projections.
 
 ## Reconciliation priorities
 

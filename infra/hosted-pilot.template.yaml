@@ -17,11 +17,6 @@ Parameters:
     Default: ''
     AllowedPattern: '^$|^[A-Za-z0-9:/_+=.@!-]+$'
     Description: Secrets Manager name or ARN for the original pilot client, stored as a raw secret string.
-  CognitoPilotSubject:
-    Type: String
-    Default: ''
-    AllowedPattern: '^$|^[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}(,[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})*$'
-    Description: Comma-separated Cognito sub allowlist. Leave blank on the initial deploy.
   PilotOrigin:
     Type: String
     Default: ''
@@ -159,7 +154,6 @@ Resources:
           BFF_HOSTED_PILOT_ORIGIN_SECRET: !Sub '{{resolve:secretsmanager:${OriginSecret}:SecretString}}'
           BFF_AUTH_TABLE: !If [CreateTable, !Ref AuthTable, !Ref ExistingAuthTableName]
           BFF_AUTH_REGION: !Ref AWS::Region
-          BFF_COGNITO_PILOT_SUBJECTS: !Ref CognitoPilotSubject
           BFF_COGNITO_CLIENT_SECRET: !If
             - CreateCognito
             - !Ref 'AWS::NoValue'
@@ -206,7 +200,6 @@ Resources:
           BFF_HOSTED_PILOT_ORIGIN_SECRET: !Sub '{{resolve:secretsmanager:${OriginSecret}:SecretString}}'
           BFF_AUTH_TABLE: !If [CreateTable, !Ref AuthTable, !Ref ExistingAuthTableName]
           BFF_AUTH_REGION: !Ref AWS::Region
-          BFF_COGNITO_PILOT_SUBJECTS: !Ref CognitoPilotSubject
           BFF_COGNITO_CLIENT_SECRET: !If
             - CreateCognito
             - !Ref 'AWS::NoValue'
@@ -290,7 +283,7 @@ Resources:
           BFF_HOSTED_PILOT_ORIGIN_SECRET: !Sub '{{resolve:secretsmanager:${OriginSecret}:SecretString}}'
           BFF_AUTH_TABLE: !If [CreateTable, !Ref AuthTable, !Ref ExistingAuthTableName]
           BFF_AUTH_REGION: !Ref AWS::Region
-          BFF_COGNITO_PILOT_SUBJECTS: !Ref CognitoPilotSubject
+          BFF_COGNITO_ISSUER: !If [CreateCognito, !GetAtt UserPool.ProviderURL, !Ref 'AWS::NoValue']
           BFF_PLATFORM_API_MODE: !Ref PlatformApiMode
           BFF_PLATFORM_API_ORIGIN: !If [UseLivePlatformApi, !Ref PlatformApiOrigin, !Ref 'AWS::NoValue']
           BFF_PLATFORM_API_WORKSPACE: !If [UseLivePlatformApi, !Ref PlatformApiWorkspace, !Ref 'AWS::NoValue']
@@ -337,7 +330,7 @@ Resources:
           BFF_HOSTED_PILOT_ORIGIN_SECRET: !Sub '{{resolve:secretsmanager:${OriginSecret}:SecretString}}'
           BFF_AUTH_TABLE: !If [CreateTable, !Ref AuthTable, !Ref ExistingAuthTableName]
           BFF_AUTH_REGION: !Ref AWS::Region
-          BFF_COGNITO_PILOT_SUBJECTS: !Ref CognitoPilotSubject
+          BFF_COGNITO_ISSUER: !If [CreateCognito, !GetAtt UserPool.ProviderURL, !Ref 'AWS::NoValue']
           BFF_PLATFORM_API_MODE: !Ref PlatformApiMode
           BFF_PLATFORM_API_ORIGIN: !If [UseLivePlatformApi, !Ref PlatformApiOrigin, !Ref 'AWS::NoValue']
           BFF_PLATFORM_API_WORKSPACE: !If [UseLivePlatformApi, !Ref PlatformApiWorkspace, !Ref 'AWS::NoValue']
@@ -384,7 +377,11 @@ Resources:
           BFF_HOSTED_PILOT_ORIGIN_SECRET: !Sub '{{resolve:secretsmanager:${OriginSecret}:SecretString}}'
           BFF_AUTH_TABLE: !If [CreateTable, !Ref AuthTable, !Ref ExistingAuthTableName]
           BFF_AUTH_REGION: !Ref AWS::Region
-          BFF_COGNITO_PILOT_SUBJECTS: !Ref CognitoPilotSubject
+          BFF_COGNITO_ISSUER: !If [CreateCognito, !GetAtt UserPool.ProviderURL, !Ref 'AWS::NoValue']
+          BFF_PLATFORM_API_MODE: !Ref PlatformApiMode
+          BFF_PLATFORM_API_ORIGIN: !If [UseLivePlatformApi, !Ref PlatformApiOrigin, !Ref 'AWS::NoValue']
+          BFF_PLATFORM_API_WORKSPACE: !If [UseLivePlatformApi, !Ref PlatformApiWorkspace, !Ref 'AWS::NoValue']
+          BFF_PLATFORM_API_KEY_SECRET_ID: !If [UseLivePlatformApi, !Ref PlatformApiKeySecretArn, !Ref 'AWS::NoValue']
       Policies:
         - Statement:
             - Effect: Allow
@@ -393,6 +390,12 @@ Resources:
                 - CreateTable
                 - !GetAtt AuthTable.Arn
                 - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ExistingAuthTableName}'
+            - !If
+              - UseLivePlatformApi
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref PlatformApiKeySecretArn
+              - !Ref 'AWS::NoValue'
       Events:
         Assets:
           Type: HttpApi
@@ -433,7 +436,7 @@ Resources:
           BFF_HOSTED_PILOT_ORIGIN_SECRET: !Sub '{{resolve:secretsmanager:${OriginSecret}:SecretString}}'
           BFF_AUTH_TABLE: !If [CreateTable, !Ref AuthTable, !Ref ExistingAuthTableName]
           BFF_AUTH_REGION: !Ref AWS::Region
-          BFF_COGNITO_PILOT_SUBJECTS: !Ref CognitoPilotSubject
+          BFF_COGNITO_ISSUER: !If [CreateCognito, !GetAtt UserPool.ProviderURL, !Ref 'AWS::NoValue']
           BFF_PLATFORM_API_MODE: !Ref PlatformApiMode
           BFF_PLATFORM_API_ORIGIN: !If [UseLivePlatformApi, !Ref PlatformApiOrigin, !Ref 'AWS::NoValue']
           BFF_PLATFORM_API_WORKSPACE: !If [UseLivePlatformApi, !Ref PlatformApiWorkspace, !Ref 'AWS::NoValue']
@@ -465,6 +468,12 @@ Resources:
             ApiId: !Ref PilotApi
             Path: /api/risk
             Method: GET
+        RiskApplications:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PilotApi
+            Path: /api/risk/applications
+            Method: GET
 
   IntegrationsFunction:
     Type: AWS::Serverless::Function
@@ -486,7 +495,7 @@ Resources:
           BFF_HOSTED_PILOT_ORIGIN_SECRET: !Sub '{{resolve:secretsmanager:${OriginSecret}:SecretString}}'
           BFF_AUTH_TABLE: !If [CreateTable, !Ref AuthTable, !Ref ExistingAuthTableName]
           BFF_AUTH_REGION: !Ref AWS::Region
-          BFF_COGNITO_PILOT_SUBJECTS: !Ref CognitoPilotSubject
+          BFF_COGNITO_ISSUER: !If [CreateCognito, !GetAtt UserPool.ProviderURL, !Ref 'AWS::NoValue']
           BFF_PLATFORM_API_MODE: !Ref PlatformApiMode
           BFF_PLATFORM_API_ORIGIN: !If [UseLivePlatformApi, !Ref PlatformApiOrigin, !Ref 'AWS::NoValue']
           BFF_PLATFORM_API_WORKSPACE: !If [UseLivePlatformApi, !Ref PlatformApiWorkspace, !Ref 'AWS::NoValue']

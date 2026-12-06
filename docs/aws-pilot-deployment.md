@@ -1,6 +1,6 @@
 # Build and deploy the CipherCtrl AWS pilot
 
-This workspace contains the Next.js frontend, copied Fastify BFF, and SAM infrastructure. CloudFront serves the static Next.js export from a private S3 bucket and routes same-origin `/api/*` to API Gateway and the BFF Lambda. CloudFront origin access control grants the distribution read access to the site bucket. The BFF uses Cognito for sign-in and DynamoDB for one-time login transactions and sessions. It admits only Cognito subjects in the configured allowlist. Data remains synthetic by default; Overview, Discovery runs, Graph, and Integrations can be explicitly configured to use the platform API.
+This workspace contains the Next.js frontend, copied Fastify BFF, and SAM infrastructure. CloudFront serves the static Next.js export from a private S3 bucket and routes same-origin `/api/*` to API Gateway and the BFF Lambda. CloudFront origin access control grants the distribution read access to the site bucket. The BFF uses Cognito for sign-in and DynamoDB for one-time login transactions and sessions. It admits members of the `CipherCtrlAnalysts` Cognito group. Data remains synthetic by default; Overview, Discovery runs, Graph, and Integrations can be explicitly configured to use the platform API.
 
 ## Deployment and request flow
 
@@ -34,7 +34,7 @@ flowchart TB
     ApiKeySecret[(Secrets Manager<br/>Platform API workspace key)]
     PlatformApi[CipherCtrl-Plane Platform API]
     Pool[Cognito User Pool<br/>new or existing]
-    Allow[Configured Cognito sub allowlist]
+    Allow[CipherCtrlAnalysts group]
   end
 
   CFN -. provisions .-> CF
@@ -59,7 +59,7 @@ flowchart TB
   API -->|/api/overview| OverviewLambda
   API -->|/api/discovery/*| DiscoveryLambda
   API -->|/api/assets/* and /api/reports/*| InventoryLambda
-  API -->|/api/graph and /api/risk| AnalysisLambda
+  API -->|/api/graph and /api/risk/*| AnalysisLambda
   API -->|/api/integrations/sources| IntegrationsLambda
   Secrets -. origin secret to every function .-> AuthLambda
   Secrets -. client secret only .-> AuthLambda
@@ -70,6 +70,7 @@ flowchart TB
   Secrets -. origin secret .-> IntegrationsLambda
   ApiKeySecret -. read only by configured data Lambdas in live mode .-> OverviewLambda
   ApiKeySecret -. read only by configured data Lambdas in live mode .-> DiscoveryLambda
+  ApiKeySecret -. read only by configured data Lambdas in live mode .-> InventoryLambda
   ApiKeySecret -. read only by configured data Lambdas in live mode .-> AnalysisLambda
   ApiKeySecret -. read only by configured data Lambdas in live mode .-> IntegrationsLambda
   OverviewLambda -->|Bearer workspace key after BFF session authorization| PlatformApi
@@ -84,11 +85,11 @@ flowchart TB
   IntegrationsLambda -->|validates shared session| Table
   AuthLambda -->|token exchange + signing-key verification| Pool
   AuthLambda -->|allows only configured subs| Allow
-  OverviewLambda -->|enforces same sub allowlist| Allow
-  DiscoveryLambda -->|enforces same sub allowlist| Allow
-  InventoryLambda -->|enforces same sub allowlist| Allow
-  AnalysisLambda -->|enforces same sub allowlist| Allow
-  IntegrationsLambda -->|enforces same sub allowlist| Allow
+  OverviewLambda -->|checks group-authorized session| Allow
+  DiscoveryLambda -->|checks group-authorized session| Allow
+  InventoryLambda -->|checks group-authorized session| Allow
+  AnalysisLambda -->|checks group-authorized session| Allow
+  IntegrationsLambda -->|checks group-authorized session| Allow
 
   Browser[User browser] -->|HTTPS page request| CF
   Browser -->|sign in / callback redirects| Pool
@@ -97,7 +98,7 @@ flowchart TB
   Browser -->|authenticated API requests + cookie| CF
 ```
 
-The browser talks to one CloudFront URL. Page and asset requests go to the private S3 bucket; the CloudFront Function maps routes such as `/overview` and `/cryptobom/<id>` to the exported HTML files. `/api/*` bypasses that rewrite and goes through API Gateway, which sends each route group to its domain Lambda. All functions verify the CloudFront origin header and validate the same DynamoDB-backed session and Cognito subject allowlist. Only the Auth/session Lambda receives Cognito client configuration and handles browser sign-in and token validation. DynamoDB stores short-lived login transactions and server-side sessions; the browser receives an HttpOnly session cookie.
+The browser talks to one CloudFront URL. Page and asset requests go to the private S3 bucket; the CloudFront Function maps routes such as `/overview` and `/cryptobom/<id>` to the exported HTML files. `/api/*` bypasses that rewrite and goes through API Gateway, which sends each route group to its domain Lambda. All functions verify the CloudFront origin header and validate the same DynamoDB-backed session and Cognito group authorization. Only the Auth/session Lambda receives Cognito client configuration and handles browser sign-in and token validation. DynamoDB stores short-lived login transactions and server-side sessions; the browser receives an HttpOnly session cookie.
 
 The current catch-all `PilotBff` Lambda remains deployed without an API Gateway route as a rollback target. Its function name is included in the stack outputs. The domain Lambda names are also exposed as stack outputs.
 
@@ -107,7 +108,7 @@ The current catch-all `PilotBff` Lambda remains deployed without an API Gateway 
 | `GET /api/overview` | `OverviewFunction` |
 | `GET /api/discovery/{proxy+}` | `DiscoveryFunction` |
 | `GET /api/assets`, `GET /api/assets/{assetId}`, `GET /api/reports/{proxy+}` | `InventoryFunction` |
-| `GET /api/graph`, `GET /api/risk` | `AnalysisFunction` |
+| `GET /api/graph`, `GET /api/risk`, `GET /api/risk/applications` | `AnalysisFunction` |
 | `GET /api/integrations/sources` | `IntegrationsFunction` |
 
 The stack outputs `AuthFunctionName`, `OverviewFunctionName`, `DiscoveryFunctionName`, `InventoryFunctionName`, `AnalysisFunctionName`, `IntegrationsFunctionName`, and `LegacyPilotBffFunctionName` for AWS Console log lookup.
@@ -124,10 +125,9 @@ For an existing Cognito client, the deployment script stores its raw client secr
 
 ## 1. Select and verify your AWS CLI profile
 
-Open Windows PowerShell. Use the same terminal for the steps below so the PowerShell variables stay available.
+Run this guide from the UI repository root on a Windows machine. The build and deploy scripts use Windows-specific launchers. Use the same Windows PowerShell session for the steps below so the variables stay available.
 
 ```powershell
-Set-Location 'G:\Cipherctrl\project'
 aws --version
 sam --version
 aws configure list-profiles
@@ -213,7 +213,7 @@ By default the stack creates a DynamoDB auth table. To reuse an existing table i
 
 Review the SAM change set before confirming it. If you update a stack that previously ran Next.js on Lambda, the change set switches the existing distribution to S3 and removes the frontend Lambda. The site may be briefly unavailable during the switch. After CloudFormation finishes, the script uploads the site assets and pages and requests a CloudFront invalidation. Wait for the invalidation to finish, then print the stack outputs. Save the `PilotUrl` and, for a new pool, `CognitoUserPoolId`.
 
-For an already active pilot, use the existing stack name, profile, Cognito settings, and Analyst subject allowlist. Skip the bootstrap command above and run the activation command in step 5 to apply the S3 update.
+For an already active pilot, use the existing stack name, profile, and Cognito settings. Skip the bootstrap command above and run the activation command in step 5 to apply the S3 update.
 
 ```powershell
 aws cloudformation describe-stacks @awsOptions --stack-name $stack --query 'Stacks[0].Outputs[].{Name:OutputKey,Value:OutputValue}' --output table
@@ -221,25 +221,20 @@ aws cloudformation describe-stacks @awsOptions --stack-name $stack --query 'Stac
 
 ## 5. Activate Cognito sign-in
 
-- **New pool.** Open Amazon Cognito in the deployment region. Select the pool from `CognitoUserPoolId`, open **Users**, create each Analyst account, then open each user and copy their `sub`.
-- **Existing pool.** In the existing app client, add `<PilotUrl>/api/auth/callback` to allowed callback URLs and `<PilotUrl>/login` to allowed sign-out URLs. Substitute the exact `PilotUrl` output and keep any URLs still in use. Copy the `sub` for each user you want to admit.
+- **New pool.** Select the pool from `CognitoUserPoolId` and create the analyst accounts.
+- **Existing pool.** Add `<PilotUrl>/api/auth/callback` and `<PilotUrl>/login` to the app client's callback and sign-out URLs. Use the exact `PilotUrl` output and keep any URLs still in use.
 
-The hosted pilot accepts a comma-separated allowlist of Cognito `sub` UUIDs. Every admitted user currently receives the same read-only Analyst role and synthetic `pilot-workspace` data.
+Create the `CipherCtrlAnalysts` group in the selected pool if needed, then add each authorized account. Activate the hosted sign-in routes with the same stack and Cognito settings from the bootstrap pass.
 
 ```powershell
-$subjects = @(
-    (Read-Host 'First Analyst Cognito sub').Trim(),
-    (Read-Host 'Second Analyst Cognito sub').Trim()
-)
-if (@($subjects | Where-Object { -not $_ }).Count -gt 0) { throw 'Enter a Cognito sub for each admitted Analyst.' }
-.\infra\deploy-aws.ps1 @deployment -AnalystSubject $subjects
+.\infra\deploy-aws.ps1 @deployment -ConfigurePilotOrigin
 ```
 
-Add one `Read-Host` line per user to admit more than two. Review and confirm the change set; the script reads the CloudFront address from the same stack. To change the allowlist later, redeploy with the complete desired list. A user removed from the list cannot sign in again, and their next authenticated BFF request will be denied.
+The script reads `PilotUrl` from the stack. A removed group member cannot start a new BFF session. Existing group-authorized sessions can last until expiry.
 
 ## 6. Test the deployed app
 
-1. Open `PilotUrl` and choose **Sign in**. Cognito should prompt you to sign in. Use the allowlisted Analyst account.
+1. Open `PilotUrl` and choose **Sign in**. Cognito should prompt you to sign in. Use an account in `CipherCtrlAnalysts`.
 2. Open and reload a CryptoBOM asset detail URL, then download a report.
 3. Sign out and confirm Cognito returns you to `/login`. A subsequent request to `/api/session` should return HTTP 401.
 
@@ -263,11 +258,11 @@ $deployment.PlatformApiKeySecretArn = Read-Host 'Secrets Manager ARN containing 
 .\infra\deploy-aws.ps1 @deployment
 ```
 
-The SAM template grants only `OverviewFunction` and `DiscoveryFunction` permission to read the configured secret. They call `GET /v1/workspaces/{workspace}/reports/overview` and `GET /v1/workspaces/{workspace}/runs` with the key in the `Authorization: Bearer` header, after validating the Cognito-backed BFF session and its allowlist. The key is never sent to the browser. Use `PlatformApiMode='mock'` to switch these routes back to synthetic fixture data. The API origin must be reachable over HTTPS from Lambda; a private API may require VPC networking that this pilot template does not configure.
+In live mode, the SAM template grants Overview, Discovery, Inventory, Analysis, and Integrations permission to read the configured secret ARN. These Lambdas validate the Cognito-backed analyst session before using the workspace bearer key. Use `PlatformApiMode='mock'` to return to synthetic fixture data. The API origin must be reachable over HTTPS from Lambda. A private API may require VPC networking that this pilot template does not configure.
 
 The deployment script preserves the stack's current API mode when `PlatformApiMode` is omitted. Set `$deployment.PlatformApiMode = 'mock'` explicitly to switch back, and pass `live` plus all three API settings whenever you intentionally enable or update live mode.
 
-The live Overview response currently returns `crypto_assets` and `findings_by_severity`. Discovery runs are paged by the BFF and project only `id`, `status`, `trigger`, `source_name`, `surface`, `started_at`, nullable `finished_at`, and record/quarantine/error counts. Other Overview fields remain unavailable until mapped. Upstream errors, invalid responses, and timeouts fail with safe BFF errors and do not fall back to mock data.
+The [live read contracts](../spec/SPEC-live-inventory-risk-reports.md) describe route mappings, response limits, and unavailable fields. Upstream errors, invalid responses, and timeouts return a public BFF error without falling back to fixtures.
 
 For a planned no-outage key rotation, create a second key with a new name, update the Secrets Manager value, wait at least five minutes for the BFF's bounded key cache to expire, verify Overview and Discovery runs with the new key, then revoke the old key. The API's immediate rotate operation invalidates the old value and is not the no-outage procedure.
 

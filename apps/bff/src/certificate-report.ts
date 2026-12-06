@@ -1,17 +1,23 @@
 import type { FastifyInstance } from 'fastify';
-import { assetIdPattern } from './asset-id';
+import { normalizeAssetId } from './asset-id';
 import type { PolicyDecision } from './policy';
 import { registerReportAttachment } from './report-attachment';
 
-interface CertificateRow {
+export interface CertificateRow {
   asset_id: string;
   certificate_name: string;
   expires_at: string | null;
   public_key_algorithm: string | null;
   signature_algorithm: string | null;
+  issuer?: string | null;
+  public_key_size?: number | null;
+  application?: string | null;
+  days_left?: number | null;
+  quantum_status?: string | null;
 }
 
 const columns = ['asset_id', 'certificate_name', 'expires_at', 'public_key_algorithm', 'signature_algorithm'];
+const enrichedColumns = [...columns, 'issuer', 'public_key_size', 'application', 'days_left', 'quantum_status'];
 
 function csvCell(value: string | null): string {
   if (value === null) return '';
@@ -34,22 +40,32 @@ function utcExpiry(value: string | null): string | null {
 export function registerCertificateReport(
   app: FastifyInstance,
   authorize: (cookie: string | undefined) => Promise<PolicyDecision>,
-  read: () => readonly CertificateRow[],
+  read: (signal: AbortSignal) => readonly CertificateRow[] | Promise<readonly CertificateRow[]>,
+  enriched = false,
 ): void {
   registerReportAttachment(app, {
-    path: '/api/reports/certificates',
-    filename: 'cipherctrl-certificate-expiry-algorithm.csv',
+    path: enriched ? '/api/reports/certificates-v2' : '/api/reports/certificates',
+    filename: enriched ? 'cipherctrl-certificate-expiry-algorithm-v2.csv' : 'cipherctrl-certificate-expiry-algorithm.csv',
     contentType: 'text/csv; charset=utf-8',
     authorize,
-    serialize: () => {
-      const rows = read().map(row => {
-        if (!assetIdPattern.test(row.asset_id) || typeof row.certificate_name !== 'string' || !row.certificate_name.trim()) {
+    serialize: async signal => {
+      const rows = (await read(signal)).map(row => {
+        if (!normalizeAssetId(row.asset_id) || typeof row.certificate_name !== 'string' || !row.certificate_name.trim()) {
           throw new Error('Invalid certificate identity.');
         }
-        return [row.asset_id, row.certificate_name, utcExpiry(row.expires_at),
-          row.public_key_algorithm, row.signature_algorithm].map(csvCell).join(',');
+        const base = [row.asset_id, row.certificate_name, utcExpiry(row.expires_at),
+          row.public_key_algorithm, row.signature_algorithm];
+        if (!enriched) return base.map(csvCell).join(',');
+        if ((row.public_key_size != null && (!Number.isSafeInteger(row.public_key_size) || row.public_key_size <= 0)) ||
+            (row.days_left != null && !Number.isSafeInteger(row.days_left)) ||
+            [row.issuer, row.application, row.quantum_status].some(value => value != null && typeof value !== 'string')) {
+          throw new Error('Invalid certificate enrichment.');
+        }
+        return [...base, row.issuer ?? null, row.public_key_size == null ? null : String(row.public_key_size),
+          row.application ?? null, row.days_left == null ? null : String(row.days_left), row.quantum_status ?? null]
+          .map(csvCell).join(',');
       });
-      return [columns.join(','), ...rows].join('\r\n') + '\r\n';
+      return [(enriched ? enrichedColumns : columns).join(','), ...rows].join('\r\n') + '\r\n';
     },
   });
 }

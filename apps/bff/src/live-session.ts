@@ -5,6 +5,7 @@ export interface AnalystIdentity {
   displayName: string;
   role: string;
   workspaceIds: readonly string[];
+  cognitoAuthorization?: { group: string; issuer: string };
 }
 
 export interface LiveSession {
@@ -16,6 +17,7 @@ export interface LiveSession {
   csrfToken: string;
   expiresAt: number;
   hardExpiry: number;
+  cognitoAuthorization?: AnalystIdentity['cognitoAuthorization'];
 }
 
 export interface LiveSessionStore {
@@ -27,16 +29,11 @@ export interface LiveSessionStore {
   revoke(key: string, csrfToken: string): Promise<boolean>;
 }
 
-const cookieName = '__Host-cc_session';
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const token = () => randomBytes(32).toString('base64url');
 const keyFor = (id: string) => createHash('sha256').update(id).digest('hex');
 
-function sessionCookie(id: string, maxAge: number): string {
-  return `${cookieName}=${id}; Path=/; Max-Age=${maxAge}; Secure; HttpOnly; SameSite=Lax`;
-}
-
-function readKey(header: string | undefined): string | undefined {
+function readKey(header: string | undefined, cookieName: string): string | undefined {
   const prefix = cookieName + '=';
   const values = header?.split(';').map(value => value.trim()).filter(value => value.startsWith(prefix)) ?? [];
   const id = values.length === 1 ? values[0].slice(prefix.length) : '';
@@ -50,10 +47,15 @@ function minutes(env: NodeJS.ProcessEnv, field: string, fallback: number): numbe
   return Number(raw);
 }
 
-export function createLiveSessionService(store: LiveSessionStore, env: NodeJS.ProcessEnv, now = Date.now) {
+export function createLiveSessionService(store: LiveSessionStore, env: NodeJS.ProcessEnv, now = Date.now, localHttpCookies = false) {
   const idleMs = minutes(env, 'BFF_SESSION_IDLE_MINUTES', 15) * 60_000;
   const absoluteMs = minutes(env, 'BFF_SESSION_ABSOLUTE_MINUTES', 60) * 60_000;
+  const cookieName = localHttpCookies ? 'cc_local_session' : '__Host-cc_session';
+  const secure = localHttpCookies ? '' : '; Secure';
+  const sessionCookie = (id: string, maxAge: number) =>
+    `${cookieName}=${id}; Path=/; Max-Age=${maxAge}${secure}; HttpOnly; SameSite=Lax`;
   return {
+    expiredCookie: () => sessionCookie('', 0),
     async issue(identity: AnalystIdentity, accessToken: string, tokenExpiry: number) {
       const time = now();
       const workspaceId = identity.workspaceIds.length === 1 ? identity.workspaceIds[0] : undefined;
@@ -67,13 +69,15 @@ export function createLiveSessionService(store: LiveSessionStore, env: NodeJS.Pr
       const id = token();
       await store.create(keyFor(id), {
         subjectID: identity.subjectID, workspaceId, role: 'analyst', displayName: identity.displayName,
-        accessToken, csrfToken: token(), expiresAt: Math.min(hardExpiry, time + idleMs), hardExpiry,
+        accessToken, csrfToken: token(),
+        ...(identity.cognitoAuthorization && { cognitoAuthorization: identity.cognitoAuthorization }),
+        expiresAt: Math.min(hardExpiry, time + idleMs), hardExpiry,
       });
       return { sessionCookie: sessionCookie(id, maxAge) };
     },
 
     async read(cookie: string | undefined) {
-      const key = readKey(cookie);
+      const key = readKey(cookie, cookieName);
       if (!key) return undefined;
       const time = now();
       const session = await store.touch(key, time, idleMs);
@@ -81,7 +85,7 @@ export function createLiveSessionService(store: LiveSessionStore, env: NodeJS.Pr
     },
 
     async signOut(cookie: string | undefined, csrfToken: unknown) {
-      const key = readKey(cookie);
+      const key = readKey(cookie, cookieName);
       if (!key || typeof csrfToken !== 'string' || !tokenPattern.test(csrfToken)) return false;
       return store.revoke(key, csrfToken);
     },

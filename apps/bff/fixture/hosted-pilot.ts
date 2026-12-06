@@ -2,11 +2,11 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { CognitoIdentityProviderClient, DescribeUserPoolClientCommand } from '@aws-sdk/client-cognito-identity-provider';
 import type { APIGatewayProxyEventV2, Context } from 'aws-lambda';
 import { buildBff } from '../src/app';
-import { configurePilot, configurePilotSessions, hostedPilotWorkspace } from '../src/cognito-pilot';
+import { configurePilot, configurePilotSessions } from '../src/cognito-pilot';
 import { loadStandardBffConfig } from '../src/config';
 import { loadPlatformApiSettings, PlatformApiClient } from '../src/platform-api';
 import { createLambdaHandler } from '../src/lambda';
-import { projectPlatformRunRows } from '../src/discovery-runs';
+import { platformReadModels } from '../src/platform-read-models';
 import type { SectionFlag } from '../src/navigation';
 import { buildFixtureBff } from './app';
 import { isHostedDomain } from './hosted-domain';
@@ -16,7 +16,6 @@ const sections = new Set<SectionFlag>([
 ]);
 const hash = (value: string) => createHash('sha256').update(value).digest();
 let proxy: ReturnType<typeof createLambdaHandler> | undefined;
-let platformApi: PlatformApiClient | undefined;
 
 export function pilotRequestHeaders(incoming: APIGatewayProxyEventV2['headers'], secret: string, host: string) {
   const supplied = incoming['x-cc-pilot-origin'];
@@ -52,7 +51,7 @@ export async function handler(event: APIGatewayProxyEventV2, context: Context) {
   if (!isHostedDomain(domainValue)) return { statusCode: 503, headers: { 'cache-control': 'no-store' }, body: 'Pilot domain configuration invalid.' };
   const domain = domainValue;
   const appOrigin = env.BFF_HOSTED_PILOT_ORIGIN;
-  if (!appOrigin || !(env.BFF_COGNITO_PILOT_SUBJECTS ?? env.BFF_COGNITO_PILOT_SUBJECT)) return { statusCode: 503, headers: { 'cache-control': 'no-store' }, body: 'Pilot setup incomplete.' };
+  if (!appOrigin) return { statusCode: 503, headers: { 'cache-control': 'no-store' }, body: 'Pilot setup incomplete.' };
   const origin = new URL(appOrigin);
   if (env.BFF_HOSTED_PILOT !== '1' || origin.protocol !== 'https:' || origin.origin !== appOrigin ||
       !/^[a-z0-9]+\.cloudfront\.net$/.test(origin.hostname)) {
@@ -67,7 +66,8 @@ export async function handler(event: APIGatewayProxyEventV2, context: Context) {
     if (apiMode !== 'mock' && apiMode !== 'live') {
       return { statusCode: 503, headers: { 'cache-control': 'no-store' }, body: 'Platform API mode is invalid.' };
     }
-    if (['overview', 'discovery', 'analysis', 'integrations'].includes(domain) && apiMode === 'live') {
+    let platformApi: PlatformApiClient | undefined;
+    if (domain !== 'auth' && apiMode === 'live') {
       try {
         const settings = loadPlatformApiSettings(env);
         if (!settings) throw new Error('Platform API live configuration missing.');
@@ -94,86 +94,17 @@ export async function handler(event: APIGatewayProxyEventV2, context: Context) {
         app = buildBff(config);
         app.addHook('onClose', () => { pilot.close(); });
         permitsFixture = pilot.permitsFixture;
-        if (domain === 'overview' && apiMode === 'live' && platformApi) {
-          const client = platformApi;
-          app.addHook('onClose', () => { client.close(); });
-          buildFixtureBff(hostedEnv, Date.now, {
-            app, permitsFixture, expectedHost: origin.host, domain,
-            overviewIsLive: true,
-            readOverview: async (cookie, signal) => {
-              if (!await pilot.permitsFixture(cookie)) throw new Error('Session is not authorized.');
-              const session = await pilot.sessions.read(cookie);
-              if (!session || session.workspaceId !== hostedPilotWorkspace || session.role !== 'analyst') {
-                throw new Error('Session workspace is not authorized.');
-              }
-              return client.getOverview(signal);
-            },
-          });
-          proxy = createLambdaHandler(app);
-          return proxy({ ...event, headers }, context);
-        }
-        if (domain === 'discovery' && apiMode === 'live' && platformApi) {
-          const client = platformApi;
-          app.addHook('onClose', () => { client.close(); });
-          buildFixtureBff(hostedEnv, Date.now, {
-            app, permitsFixture, expectedHost: origin.host, domain,
-            readRuns: async (cookie, offset, limit, signal) => {
-              if (!await pilot.permitsFixture(cookie)) throw new Error('Session is not authorized.');
-              const session = await pilot.sessions.read(cookie);
-              if (!session || session.workspaceId !== hostedPilotWorkspace || session.role !== 'analyst') {
-                throw new Error('Session workspace is not authorized.');
-              }
-              return projectPlatformRunRows(await client.getWorkspaceResource('runs', signal, { limit, offset }));
-            },
-          });
-          proxy = createLambdaHandler(app);
-          return proxy({ ...event, headers }, context);
-        }
-        if (domain === 'analysis' && apiMode === 'live' && platformApi) {
-          const client = platformApi;
-          app.addHook('onClose', () => { client.close(); });
-          buildFixtureBff(hostedEnv, Date.now, {
-            app, permitsFixture, expectedHost: origin.host, domain,
-            readGraph: async (cookie, signal) => {
-              if (!await pilot.permitsFixture(cookie)) throw new Error('Session is not authorized.');
-              const session = await pilot.sessions.read(cookie);
-              if (!session || session.workspaceId !== hostedPilotWorkspace || session.role !== 'analyst') {
-                throw new Error('Session workspace is not authorized.');
-              }
-              return client.getWorkspaceResource('graph', signal, { limit: 200 });
-            },
-          });
-          proxy = createLambdaHandler(app);
-          return proxy({ ...event, headers }, context);
-        }
-        if (domain === 'integrations' && apiMode === 'live' && platformApi) {
-          const client = platformApi;
-          app.addHook('onClose', () => { client.close(); });
-          buildFixtureBff(hostedEnv, Date.now, {
-            app, permitsFixture, expectedHost: origin.host, domain,
-            readIntegrations: async (cookie, signal) => {
-              if (!await pilot.permitsFixture(cookie)) throw new Error('Session is not authorized.');
-              const session = await pilot.sessions.read(cookie);
-              if (!session || session.workspaceId !== hostedPilotWorkspace || session.role !== 'analyst') {
-                throw new Error('Session workspace is not authorized.');
-              }
-              const [connectors, sources] = await Promise.all([
-                client.getWorkspaceResource('connectors', signal),
-                client.getWorkspaceResource('sources', signal),
-              ]);
-              return { connectors, sources };
-            },
-          });
-          proxy = createLambdaHandler(app);
-          return proxy({ ...event, headers }, context);
-        }
       }
     } catch {
+      platformApi?.close();
       return { statusCode: 503, headers: { 'cache-control': 'no-store' }, body: 'Pilot authentication unavailable.' };
     }
     if (domain !== 'auth') {
+      const client = platformApi;
+      if (client) app.addHook('onClose', () => { client.close(); });
       buildFixtureBff(hostedEnv, Date.now, {
         app, permitsFixture, expectedHost: origin.host, domain,
+        live: client && platformReadModels(client),
       });
     }
     proxy = createLambdaHandler(app);

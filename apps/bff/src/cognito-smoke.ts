@@ -72,11 +72,14 @@ export async function verifyCognitoLogin(
   settings: CognitoSettings,
   issuer: string,
   clientSecret: string,
-  { code, verifier, nonce, signal }: Parameters<CognitoLoginOptions['completeLogin']>[0],
+  { code, verifier, nonce, signal, reportRejection }: Parameters<CognitoLoginOptions['completeLogin']>[0],
   send: typeof fetch = fetch,
 ) {
   const tokens = await exchangeCognitoCode(settings, clientSecret, { code, verifier, signal }, send);
-  if (!tokens) return undefined;
+  if (!tokens) {
+    reportRejection?.('token_exchange');
+    return undefined;
+  }
   const response = await send(issuer + '/.well-known/jwks.json', { redirect: 'error', signal });
   if (!response.ok) throw new Error('Cognito keys unavailable.');
   const jwks: unknown = await response.json();
@@ -86,6 +89,13 @@ export async function verifyCognitoLogin(
   const identity = verifiedClaims(tokens.idToken, jwks['keys'], issuer, now);
   if (!access || !identity || access['token_use'] !== 'access' || access['client_id'] !== settings.clientId ||
       identity['token_use'] !== 'id' || identity['aud'] !== settings.clientId || identity['nonce'] !== nonce ||
-      identity['sub'] !== access['sub']) return undefined;
-  return { accessToken: tokens.accessToken, expiresAt: Number(access['exp']) * 1000, subject: String(access['sub']) };
+      identity['sub'] !== access['sub']) {
+    reportRejection?.('token_validation');
+    return undefined;
+  }
+  const groups = access['cognito:groups'];
+  return {
+    accessToken: tokens.accessToken, expiresAt: Number(access['exp']) * 1000, subject: String(access['sub']),
+    groups: Array.isArray(groups) && groups.every(group => typeof group === 'string') ? groups as string[] : [],
+  };
 }

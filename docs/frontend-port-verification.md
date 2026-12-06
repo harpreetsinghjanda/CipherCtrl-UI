@@ -19,27 +19,27 @@ The existing Next.js App Router, React, Base UI, Tailwind and theme provider ren
 
 Use Node 22.13+ or Node 24. Run `npm ci` in this workspace. These ports leave any existing Cognito pilot or Angular frontend running.
 
-In a clean PowerShell terminal:
+In a clean Bash session at the UI repository root:
 
-```powershell
-$env:NODE_ENV = 'development'
-$env:BFF_FIXTURE_SESSION = '1'
-$env:BFF_FIXTURE_ORIGIN = 'http://localhost:4300'
-$env:BFF_PORT = '4301'
-foreach ($section in 'OVERVIEW','DISCOVERY','CRYPTOBOM','GRAPH','REPORTS','RISK','INTEGRATIONS') {
-  [Environment]::SetEnvironmentVariable("BFF_FLAG_NAV_$section", 'true', 'Process')
-}
-foreach ($switch in 'OVERVIEW_DEMO','DISCOVERY_ASSETS','GRAPH','RISK') {
-  [Environment]::SetEnvironmentVariable("BFF_FIXTURE_$switch", '1', 'Process')
-}
+```bash
+export NODE_ENV='development'
+export BFF_FIXTURE_SESSION='1'
+export BFF_FIXTURE_ORIGIN='http://localhost:4300'
+export BFF_PORT='4301'
+for section in OVERVIEW DISCOVERY CRYPTOBOM GRAPH REPORTS RISK INTEGRATIONS; do
+  export "BFF_FLAG_NAV_$section=true"
+done
+for feature in OVERVIEW_DEMO DISCOVERY_ASSETS GRAPH RISK; do
+  export "BFF_FIXTURE_$feature=1"
+done
 npm run bff:fixture
 ```
 
 In a separate terminal:
 
-```powershell
-$env:BFF_ORIGIN = 'http://127.0.0.1:4301'
-npm run dev -- --port 4300
+```bash
+export BFF_ORIGIN='http://127.0.0.1:4301'
+npx --no-install next dev --port 4300
 ```
 
 Open [CipherCtrl fixture](http://localhost:4300) and choose **Sign in**. The browser URL must match `BFF_FIXTURE_ORIGIN` exactly. If Next.js prints a different port, check whether the app is already running at `http://localhost:4300`. Using another port or `127.0.0.1` with this fixture configuration returns 403 and shows “Session unavailable.” For the registered local Cognito pilot, use the copied BFF with the existing pilot environment in a separate terminal. The default frontend origin is `http://localhost:4200`, and the proxy target defaults to `http://127.0.0.1:3000`.
@@ -48,55 +48,57 @@ Open [CipherCtrl fixture](http://localhost:4300) and choose **Sign in**. The bro
 
 For the complete end-to-end instructions, including starting the Platform API, preparing Cognito/DynamoDB, creating a reader key, starting the BFF and frontend, and validating the flow, follow the [local full-stack guide](local-full-stack.md). The brief notes below describe the current behavior and limitations.
 
-The platform API at `http://localhost:8000/` is reachable from this development environment. The local Cognito BFF can call Overview, Discovery runs, Graph, and Integrations sources. This path requires the Cognito pilot session and a manually provisioned API `reader` key; fixture-only sign-in cannot call the API.
+Start the Platform API at `http://localhost:8000/` before running this verification. The local Cognito BFF can call Overview, Discovery runs, Graph, and Integrations sources. This path requires the Cognito pilot session and a manually provisioned API `reader` key; fixture-only sign-in cannot call the API.
 
-In a separate PowerShell terminal, configure the existing Cognito pilot environment (`BFF_COGNITO_CLIENT_SECRET`, `BFF_COGNITO_PILOT_SUBJECTS`, `BFF_AUTH_TABLE`, and AWS credentials/profile), then add:
+In a separate Bash session, configure the existing Cognito pilot environment (`BFF_COGNITO_CLIENT_SECRET`, `BFF_COGNITO_PILOT_SUBJECTS`, `BFF_AUTH_TABLE`, and AWS credentials/profile), then add:
 
-```powershell
-$env:NODE_ENV = 'development'
-$env:BFF_COGNITO_PILOT = '1'
-$env:BFF_PLATFORM_API_MODE = 'live'
-$env:BFF_PLATFORM_API_ORIGIN = 'http://localhost:8000'
-$env:BFF_PLATFORM_API_WORKSPACE = Read-Host 'Platform API workspace slug'
-$env:BFF_PLATFORM_API_KEY_SECRET_ID = Read-Host 'Secrets Manager ARN containing the raw workspace reader key'
+```bash
+export NODE_ENV='development'
+export BFF_COGNITO_PILOT='1'
+export BFF_PLATFORM_API_MODE='live'
+export BFF_PLATFORM_API_ORIGIN='http://localhost:8000'
+IFS= read -r -p 'Platform API workspace slug: ' BFF_PLATFORM_API_WORKSPACE
+export BFF_PLATFORM_API_WORKSPACE
+IFS= read -r -p 'Secrets Manager ARN containing the raw workspace reader key: ' BFF_PLATFORM_API_KEY_SECRET_ID
+export BFF_PLATFORM_API_KEY_SECRET_ID
 npm run bff:fixture
 ```
 
 The AWS SDK uses the configured local AWS credentials to read that secret. The key must be stored as the raw `cck_<workspace>.<secret>` string, and its embedded workspace must match `BFF_PLATFORM_API_WORKSPACE`. In the frontend terminal, use the Cognito pilot frontend/proxy settings for the BFF port (normally 3000); do not set `BFF_FIXTURE_SESSION=1` for this path. Only the local development BFF may use plain HTTP, and only for loopback hosts. AWS Lambda still requires an HTTPS API origin.
 
-The API workspace slug and Secrets Manager ARN were not included with the API URL; obtain those before starting live mode. The OpenAPI document currently served at `http://localhost:8000/v1/openapi.json` lists cookie-only security for workspace reads, while the BFF requires the documented workspace bearer key. Restart/update the API to the version that advertises `WorkspaceApiKey` before attempting live reads. In live mode, unmapped Discovery tabs return unavailable; Inventory and Reports remain on their existing pilot behavior.
+Before starting live mode, obtain the API workspace slug and Secrets Manager ARN. If the running API advertises cookie-only security for workspace reads, restart it from a revision that advertises `WorkspaceApiKey`. In live mode, Inventory, Risk, both reports, and the Code, Network, and Cloud & KMS Discovery tabs use the Platform API. IAM and Infrastructure remain unavailable.
 
-The API source accepts `Authorization: Bearer cck_<workspace>.<secret>` on workspace operations that do not require the admin role. If the API is running in Docker, first make sure `G:\Cipherctrl\Harpreet\CipherCtrl-Plane\.env` is present, then rebuild the API from the Platform repository root:
+The API source accepts `Authorization: Bearer cck_<workspace>.<secret>` on workspace operations that do not require the admin role. If the API is running in Docker, first make sure `/Users/harpreet/development/cipherctrl/CipherCtrl-Plane/.env` is present, then rebuild the API from the Platform repository root:
 
-```powershell
-Set-Location 'G:\Cipherctrl\Harpreet\CipherCtrl-Plane'
+```bash
+cd "/Users/harpreet/development/cipherctrl/CipherCtrl-Plane"
 docker compose -f compose.yaml -f compose.dev.yaml up -d --no-deps --build platform-api
 ```
 
-Confirm the live schema advertises the cookie and bearer alternatives before turning on BFF live mode:
+Use `curl` and `jq` to confirm the live schema advertises the cookie and bearer alternatives before turning on BFF live mode:
 
-```powershell
-$doc = Invoke-RestMethod 'http://localhost:8000/v1/openapi.json'
-$path = '/v1/workspaces/{workspace}/reports/overview'
-$doc.paths.PSObject.Properties[$path].Value.get.security | ConvertTo-Json -Compress
+```bash
+curl -fsS http://localhost:8000/v1/openapi.json |
+  jq -c '.paths["/v1/workspaces/{workspace}/reports/overview"].get.security'
 ```
 
-The output should contain both `APIKeyCookie` and `WorkspaceApiKey`. Admin API-key management remains session-cookie-only. The local Docker rebuild could not be completed from this environment because the Platform repository `.env` is missing.
+The output should contain both `APIKeyCookie` and `WorkspaceApiKey`. Admin API-key management remains session-cookie-only.
 
 ## Verification commands
 
-```powershell
+```bash
 npm run lint
 npm run typecheck
 npm run build
 npm run bff:test
-$env:CIPHERCTRL_ORIGIN = 'http://localhost:4300'
-$env:CIPHERCTRL_E2E_CHANNEL = 'msedge'
-$env:CIPHERCTRL_SCREENSHOTS = 'docs/frontend-port-evidence'
+export CIPHERCTRL_ORIGIN='http://localhost:4300'
+npx playwright install chromium
+unset CIPHERCTRL_E2E_CHANNEL
+export CIPHERCTRL_SCREENSHOTS='docs/frontend-port-evidence'
 npm run test:e2e
 ```
 
-Use the installed Edge browser as shown or install Playwright Chromium with `npx playwright install chromium` and omit the channel variable. Screenshots are optional and the browser suite expects the expanded fixture with all seven section flags enabled.
+To use an installed Microsoft Edge browser, set `CIPHERCTRL_E2E_CHANNEL=msedge` for the test run. Screenshots are optional and the browser suite expects the expanded fixture with all seven section flags enabled.
 
 ## Contract observations
 

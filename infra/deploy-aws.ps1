@@ -7,7 +7,7 @@ param(
     [switch]$ReuseOriginalCognito,
     [string]$ExistingCognitoClientSecretId,
     [string]$ExistingAuthTableName,
-    [string[]]$AnalystSubject,
+    [switch]$ConfigurePilotOrigin,
     [ValidateSet('mock', 'live')][string]$PlatformApiMode,
     [string]$PlatformApiOrigin,
     [string]$PlatformApiWorkspace,
@@ -92,18 +92,12 @@ try {
     }
     if ($CognitoDomainPrefix) { $parameters += "CognitoDomainPrefix=$CognitoDomainPrefix" }
     if ($ExistingAuthTableName) { $parameters += "ExistingAuthTableName=$ExistingAuthTableName" }
-    if ($AnalystSubject.Count -gt 0) {
-        $subjects = @($AnalystSubject | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() })
-        $subjectPattern = '^[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$'
-        if (@($subjects | Where-Object { $_ -notmatch $subjectPattern }).Count -gt 0 -or
-            @($subjects | Select-Object -Unique).Count -ne $subjects.Count) {
-            throw 'AnalystSubject must contain unique Cognito sub UUIDs. Supply multiple subjects as an array or comma-separated values.'
-        }
+    if ($ConfigurePilotOrigin) {
         $origin = & aws cloudformation describe-stacks @awsOptions --stack-name $StackName --query "Stacks[0].Outputs[?OutputKey=='PilotUrl'].OutputValue | [0]" --output text
         if ($LASTEXITCODE -ne 0 -or $origin -notmatch '^https://[a-z0-9]+\.cloudfront\.net$') {
             throw 'Deploy the bootstrap pass first and check the stack PilotUrl output.'
         }
-        $parameters += @("PilotOrigin=$origin", "CognitoPilotSubject=$($subjects -join ',')")
+        $parameters += "PilotOrigin=$origin"
     }
 
     if ($ReuseOriginalCognito) {

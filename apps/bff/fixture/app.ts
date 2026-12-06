@@ -1,15 +1,20 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { registerAssetDetail } from '../src/asset-detail';
+import { registerAssetFilterOptions } from '../src/asset-options';
 import { registerAssetList } from '../src/asset-list';
 import { buildBff } from '../src/app';
 import { registerCbomReport } from '../src/cbom-report';
 import { registerCertificateReport } from '../src/certificate-report';
+import { registerReportExports } from '../src/report-exports';
 import { loadBffConfig } from '../src/config';
 import { registerDiscoveryRuns } from '../src/discovery-runs';
+import { registerDiscoveryOverview } from '../src/discovery-overview';
+import { registerDiscoveryCorrelations, type CorrelationQuery } from '../src/discovery-correlations';
 import { sendPublicError } from '../src/errors';
 import { authorizeSection, loadFeatureFlags, sectionDecisions, sectionFlags, type SectionFlag } from '../src/navigation';
+import type { PlatformReadModels } from '../src/platform-read-models';
 import { registerOverview } from '../src/overview';
-import { authorizeInventory, type PolicyDecision, type PolicyResource, type PolicySubject } from '../src/policy';
+import { authorizeInventory, type PolicyPort, type PolicyDecision, type PolicyResource, type PolicySubject } from '../src/policy';
 import { fixtureInventoryOptions, getFixtureAsset, listFixtureAssets, permitsFixtureInventory, readFixtureInventory } from './inventory';
 import { expandedFixtureData } from './expanded-data';
 import inventory from '../test/fixtures/inventory.json';
@@ -23,6 +28,7 @@ import overviewFixture from '../test/fixtures/overview.json';
 import runFixtures from '../test/fixtures/runs.json';
 import cbomFixture from '../test/fixtures/cbom.json';
 import certificateReport from '../test/fixtures/certificate-report.json';
+import integrationFixture from '../test/fixtures/integrations.json';
 import type { HostedDomain } from './hosted-domain';
 
 const inventorySection = 'nav.cryptobom';
@@ -58,14 +64,7 @@ const navigationPolicy: Partial<Record<SectionFlag, (subject: PolicySubject) => 
 export function buildFixtureBff(env: NodeJS.ProcessEnv, now = Date.now, pilot?: {
   app: ReturnType<typeof buildBff>;
   permitsFixture(cookie: string | undefined): Promise<boolean>;
-  readOverview?(cookie: string | undefined, signal: AbortSignal): Promise<unknown>;
-  readRuns?(cookie: string | undefined, offset: number, limit: number, signal: AbortSignal): Promise<readonly {
-    id: string; status: string; trigger: string; source_name: string; surface?: string; started_at: string;
-    finished_at?: string | null; record_count: number; quarantined_count: number; error_count: number;
-  }[]>;
-  readIntegrations?(cookie: string | undefined, signal: AbortSignal): Promise<{ connectors: unknown; sources: unknown }>;
-  readGraph?(cookie: string | undefined, signal: AbortSignal): Promise<unknown>;
-  overviewIsLive?: boolean;
+  live?: PlatformReadModels;
   expectedHost?: string;
   domain?: HostedDomain;
 }) {
@@ -76,10 +75,11 @@ export function buildFixtureBff(env: NodeJS.ProcessEnv, now = Date.now, pilot?: 
   if (env.BFF_UPSTREAM_ORIGIN !== undefined || env.BFF_POLICY_MODE !== undefined || env.BFF_INVENTORY_MODE !== undefined) {
     throw new Error('BFF_FIXTURE_SESSION selects the entire local bundle and cannot be combined with adapter or upstream overrides.');
   }
-  if (env.BFF_PLATFORM_API_MODE === 'live' && !pilot?.readOverview) {
+  if (env.BFF_PLATFORM_API_MODE === 'live' && !pilot?.live) {
     throw new Error('Live platform API mode requires the authenticated Cognito local pilot; fixture-only sessions cannot call the API.');
   }
 
+  const live = pilot?.live;
   const config = loadBffConfig(env);
   const origin = fixtureOrigin(env.BFF_FIXTURE_ORIGIN ?? `http://127.0.0.1:${config.port}`);
   const app = pilot?.app ?? buildBff(config);
@@ -90,7 +90,11 @@ export function buildFixtureBff(env: NodeJS.ProcessEnv, now = Date.now, pilot?: 
   const details = extra ? [...inventory.details, ...extra.detail] : inventory.details;
   const orderedRuns = [...(extra?.runs ?? runFixtures)].sort((left, right) =>
     Date.parse(right.started_at) - Date.parse(left.started_at) || left.id.localeCompare(right.id));
-  const inventoryPolicy = (input: Parameters<typeof permitsFixtureInventory>[0]) => permitsFixtureInventory(input, extra);
+  const inventoryPolicy: PolicyPort = async input => {
+    // The live API scopes asset access to the configured workspace.
+    if (live) return await fixtureWorkspacePolicy(input.subject) === 'permit';
+    return permitsFixtureInventory(input, extra);
+  };
   const includes = (...domains: Exclude<HostedDomain, 'all'>[]) =>
     !pilot?.domain || pilot.domain === 'all' || domains.includes(pilot.domain as Exclude<HostedDomain, 'all'>);
   let subjectFromSession: ((cookie: string | undefined) => Promise<PolicySubject | undefined>) | undefined;
@@ -124,7 +128,7 @@ export function buildFixtureBff(env: NodeJS.ProcessEnv, now = Date.now, pilot?: 
         const subject = await resolveSubject(cookie);
         return subject ? fixtureWorkspacePolicy(subject) : 'unauthenticated';
       }, flags, integrationsSection), extra?.integrations,
-      pilot?.readIntegrations ? (cookie, signal) => pilot.readIntegrations!(cookie, signal) : undefined);
+      live ? (_cookie, signal) => live.integrations(signal) : undefined);
     }
     const authorizeAssetSection = (section: SectionFlag) => async (cookie: string | undefined, assetId?: string) => {
       const subject = await resolveSubject(cookie);
@@ -135,18 +139,43 @@ export function buildFixtureBff(env: NodeJS.ProcessEnv, now = Date.now, pilot?: 
     };
     if (includes('analysis')) {
       registerCryptoGraph(scope, authorizeAssetSection(graphSection), env.BFF_FIXTURE_GRAPH === '1', details,
-        pilot?.readGraph ? (cookie, signal) => pilot.readGraph!(cookie, signal) : undefined);
-      registerAssetRisk(scope, authorizeAssetSection(riskSection), env.BFF_FIXTURE_RISK === '1', details, extra?.scores);
+        live ? (_cookie, signal) => live.graph(signal) : undefined);
+      registerAssetRisk(scope, authorizeAssetSection(riskSection), env.BFF_FIXTURE_RISK === '1', details, extra?.scores, live,
+        extra?.applicationRisks ?? []);
     }
     const authorizeDiscovery = (cookie: string | undefined) => authorizeSection(async () => {
       const subject = await resolveSubject(cookie);
       return subject ? fixtureWorkspacePolicy(subject) : 'unauthenticated';
     }, flags, discoverySection);
     if (includes('discovery')) {
+      const emptyCorrelations = { total: 0, counts: { needs_review: 0, auto_matched: 0, confirmed: 0, rejected: 0 }, items: [] };
+      registerDiscoveryOverview(scope, {
+        authorize: authorizeDiscovery,
+        read: live ? (_cookie, signal) => live.discoveryOverview(signal) : async () => ({
+          overview: extra?.overview ?? overviewFixture,
+          connectors: extra?.integrations.connectors ?? integrationFixture.connectors,
+          sources: extra?.integrations.sources ?? integrationFixture.sources,
+          runs: (extra?.runs ?? runFixtures).slice(0, 50),
+          correlations: extra?.correlations ?? emptyCorrelations,
+        }),
+        demo: !live,
+      });
+      registerDiscoveryCorrelations(scope, {
+        authorize: authorizeDiscovery,
+        read: live ? (_cookie, query, signal) => live.correlations(query, signal)
+          : (_cookie, query: CorrelationQuery) => {
+            const source = extra?.correlations ?? emptyCorrelations;
+            const matches = source.items.filter(item => (!query.status || query.status === item.status) &&
+              (!query.match_type || query.match_type === item.match_type) && (!query.kind || query.kind === item.kind) &&
+              (!query.q || item.title.toLowerCase().includes(query.q.toLowerCase())));
+            return { total: matches.length, counts: source.counts, items: matches.slice(query.offset, query.offset + query.limit) };
+          },
+        demo: !live,
+      });
       registerDiscoveryRuns(scope, {
         authorize: authorizeDiscovery,
-        read: (cookie, offset, limit, signal) => pilot?.readRuns
-          ? pilot.readRuns(cookie, offset, limit, signal)
+        read: (_cookie, offset, limit, signal) => live
+          ? live.runs(offset, limit, signal)
           : orderedRuns.slice(offset, offset + limit),
       });
     }
@@ -155,16 +184,31 @@ export function buildFixtureBff(env: NodeJS.ProcessEnv, now = Date.now, pilot?: 
       return subject ? fixtureWorkspacePolicy(subject) : 'unauthenticated';
     }, flags, reportsSection);
     if (includes('inventory')) {
-      registerCbomReport(scope, { authorize: authorizeReports, read: () => extra?.cbom ?? cbomFixture });
-      registerCertificateReport(scope, authorizeReports, () => extra?.certificates ?? certificateReport);
+      registerCbomReport(scope, { authorize: authorizeReports, read: live?.cbom ?? (() => extra?.cbom ?? cbomFixture) });
+      const readCertificates = live?.certificates ?? (() => extra?.certificates ?? certificateReport);
+      registerCertificateReport(scope, authorizeReports, readCertificates);
+      registerCertificateReport(scope, authorizeReports, readCertificates, true);
+      registerReportExports(scope, {
+        authorize: authorizeReports,
+        demo: !live,
+        executiveRead: live?.executiveReadiness ?? (async () => ({
+          overview: extra?.overview ?? overviewFixture, applications: extra?.applicationRisks ?? [],
+        })),
+        applicationRiskRead: live?.applicationRiskReport ?? (async () => extra?.applicationRisks ?? []),
+        overviewRead: live?.overview ? signal => live.overview(signal) : async () => extra?.overview ?? overviewFixture,
+      });
     }
     if (includes('discovery')) {
-      for (const [tab, type] of Object.entries(discoveryFixtureTypes)) {
+      for (const tab of Object.keys(discoveryFixtureTypes) as (keyof typeof discoveryFixtureTypes)[]) {
         registerAssetList(scope, {
-          scopedRoute: { path: `/api/discovery/${tab}`, type: pilot?.readRuns ? undefined : env.BFF_FIXTURE_DISCOVERY_ASSETS === '1' ? type : undefined,
-            ...(!pilot?.readRuns && { demo: true }) },
+          scopedRoute: {
+            path: `/api/discovery/${tab}`,
+            type: live || env.BFF_FIXTURE_DISCOVERY_ASSETS === '1' ? discoveryFixtureTypes[tab] : undefined,
+            ...(!live && { demo: true }),
+          },
           authorize: authorizeDiscovery,
-          read: (query, signal) => listDiscoveryFixtureAssets(query, signal, extra?.discovery),
+          read: live ? (query, signal) => live.discovery(tab, query, signal)
+            : (query, signal) => listDiscoveryFixtureAssets(query, signal, extra?.discovery),
         });
       }
     }
@@ -174,8 +218,9 @@ export function buildFixtureBff(env: NodeJS.ProcessEnv, now = Date.now, pilot?: 
           const subject = await resolveSubject(cookie);
           return subject ? overviewPolicy(subject) : 'unauthenticated';
         }, flags, overviewSection),
-        read: pilot?.readOverview ?? (() => extra?.overview ?? overviewFixture),
-        demo: !pilot?.overviewIsLive && env.BFF_FIXTURE_OVERVIEW_DEMO === '1' ? extra?.demo ?? {
+        read: live ? (_cookie, signal) => live.overview(signal) : () => extra?.overview ?? overviewFixture,
+        readDetails: live?.overviewDetails ?? (() => extra?.overviewDetails),
+        demo: !live && env.BFF_FIXTURE_OVERVIEW_DEMO === '1' ? extra?.demo ?? {
           pqc_readiness_score: 42,
           inventory_by_quantum_status: [
             { quantum_status: 'Vulnerable', asset_count: 1 },
@@ -186,12 +231,22 @@ export function buildFixtureBff(env: NodeJS.ProcessEnv, now = Date.now, pilot?: 
       });
     }
     if (includes('inventory')) {
+      const fallbackInventoryOptions = extra ? fixtureInventoryOptions(extra) : {
+        type: [...new Set(inventory.details.map(item => item.type))],
+        application: [...new Set(inventory.pages.flatMap(({ response }) => response.items.map(item => item.application)))],
+      };
+      registerAssetFilterOptions(scope, {
+        authorize: cookie => inventoryDecision(cookie, 'inventory:list', { workspaceId: fixtureAnalyst.workspaceId }),
+        read: live?.inventoryOptions ?? (async () => fallbackInventoryOptions),
+        demo: !live,
+      });
       registerAssetList(scope, {
         authorize: async cookie => inventoryDecision(cookie, 'inventory:list', {
           workspaceId: (await resolveSubject(cookie))?.workspaceId ?? '',
         }),
-        inventoryPreview: extra ? fixtureInventoryOptions(extra) : undefined,
-        read: (query, signal) => listFixtureAssets(query, signal, extra),
+        inventoryPreview: !live && extra ? fixtureInventoryOptions(extra) : undefined,
+        liveInventory: live !== undefined,
+        read: live?.assets ?? ((query, signal) => listFixtureAssets(query, signal, extra)),
       });
 
       registerAssetDetail(scope, {
@@ -199,7 +254,7 @@ export function buildFixtureBff(env: NodeJS.ProcessEnv, now = Date.now, pilot?: 
           workspaceId: (await resolveSubject(cookie))?.workspaceId ?? '',
           assetId,
         }),
-        read: assetId => getFixtureAsset(assetId, extra),
+        read: live?.asset ?? (assetId => getFixtureAsset(assetId, extra)),
       });
     }
 

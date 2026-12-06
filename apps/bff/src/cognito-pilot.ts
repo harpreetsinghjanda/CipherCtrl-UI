@@ -4,7 +4,7 @@ import { pilotCognito, pilotIssuer, verifyCognitoLogin } from './cognito-smoke';
 import { completeAnalystLogin } from './complete-analyst-login';
 import { createDynamoAuthStores } from './dynamo-auth-store';
 import { sendPublicError } from './errors';
-import { createLiveSessionService } from './live-session';
+import { createLiveSessionService, type LiveSession } from './live-session';
 import { loadFeatureFlags, sectionDecisions, type SectionFlag } from './navigation';
 import { registerAssetList } from './asset-list';
 import { registerAssetDetail } from './asset-detail';
@@ -12,19 +12,16 @@ import { registerAssetDetail } from './asset-detail';
 export const hostedPilotWorkspace = 'pilot-workspace';
 const inventoryFlag = 'nav.cryptobom';
 
-function configuredPilotSubjects(env: NodeJS.ProcessEnv) {
-  const configured = env.BFF_COGNITO_PILOT_SUBJECTS ?? env.BFF_COGNITO_PILOT_SUBJECT ?? '';
-  if (!configured.trim()) return new Set<string>();
-  const values = configured.split(',').map(subject => subject.trim());
-  if (values.some(subject => !subject) || new Set(values).size !== values.length) {
-    throw new Error('BFF_COGNITO_PILOT_SUBJECTS must contain a comma-separated list of unique Cognito sub values.');
-  }
-  return new Set(values);
+const analystGroup = 'CipherCtrlAnalysts';
+
+function permitsPilotSession(session: LiveSession, issuer: string) {
+  return session.role === 'analyst' && session.workspaceId === hostedPilotWorkspace &&
+    session.cognitoAuthorization?.group === analystGroup && session.cognitoAuthorization.issuer === issuer;
 }
 
 interface PilotInventory {
   list: Parameters<typeof registerAssetList>[1]['read'];
-  detail: Parameters<typeof registerAssetDetail>[1]['read'];
+  detail: (assetId: string) => ReturnType<Parameters<typeof registerAssetDetail>[1]['read']>;
   filterOptions: Parameters<typeof registerAssetList>[1]['inventoryPreview'];
 }
 
@@ -33,7 +30,27 @@ export function configureLocalPilot(env: NodeJS.ProcessEnv, inventory?: PilotInv
   if (env.BFF_COGNITO_PILOT !== '1' || env.NODE_ENV !== 'development' || env.BFF_COGNITO_SMOKE !== undefined) {
     throw new Error('BFF_COGNITO_PILOT requires development and a separate process from smoke mode.');
   }
-  return configurePilot(env, pilotCognito.callbackUrl, inventory);
+  const domain = env.BFF_COGNITO_DOMAIN;
+  const clientId = env.BFF_COGNITO_CLIENT_ID;
+  const issuer = env.BFF_COGNITO_ISSUER;
+  if (domain === undefined && clientId === undefined && issuer === undefined) {
+    return configurePilot(env, pilotCognito.callbackUrl, inventory, undefined, true);
+  }
+  if (!domain?.trim() || !clientId?.trim() || !issuer?.trim()) {
+    throw new Error('Set BFF_COGNITO_DOMAIN, BFF_COGNITO_CLIENT_ID and BFF_COGNITO_ISSUER together.');
+  }
+  const domainUrl = new URL(domain.trim());
+  const issuerUrl = new URL(issuer.trim());
+  if (domainUrl.protocol !== 'https:' || domainUrl.href !== domainUrl.origin + '/' ||
+      issuerUrl.protocol !== 'https:' || issuerUrl.href !== issuerUrl.origin + issuerUrl.pathname ||
+      issuerUrl.pathname === '/' || issuerUrl.pathname.endsWith('/')) {
+    throw new Error('Use an HTTPS Cognito domain origin and an HTTPS pool issuer URL without a trailing slash.');
+  }
+  return configurePilot(env, pilotCognito.callbackUrl, inventory, {
+    domain: domainUrl.origin,
+    clientId: clientId.trim(),
+    issuer: issuerUrl.href,
+  }, true);
 }
 
 export function configurePilot(
@@ -41,51 +58,55 @@ export function configurePilot(
   callbackUrl: string,
   inventory?: PilotInventory,
   cognito = { domain: pilotCognito.domain, clientId: pilotCognito.clientId, issuer: pilotIssuer },
+  localHttpCookies = false,
 ) {
   const settings = { domain: cognito.domain, clientId: cognito.clientId, callbackUrl };
   const secret = env.BFF_COGNITO_CLIENT_SECRET;
   if (!secret?.trim()) {
-    throw new Error('BFF_COGNITO_CLIENT_SECRET, BFF_COGNITO_PILOT_SUBJECTS and BFF_AUTH_TABLE are required.');
+    throw new Error('BFF_COGNITO_CLIENT_SECRET is required.');
   }
-  const access = configurePilotSessions(env);
-  const subjects = configuredPilotSubjects(env);
+  const sessionEnv = { ...env, BFF_COGNITO_ISSUER: cognito.issuer };
+  const access = configurePilotSessions(sessionEnv, localHttpCookies);
   const sessions = access.sessions;
   const { transactions } = createDynamoAuthStores(access.client, env.BFF_AUTH_TABLE!);
-  // The mock is scoped to an explicitly selected and verified Cognito account.
-  const resolveIdentity = async (_accessToken: string, _signal: AbortSignal, subjectID: string) =>
-    subjects.has(subjectID)
-      ? { subjectID, displayName: 'Pilot Analyst', role: 'analyst', workspaceIds: [hostedPilotWorkspace] }
-      : undefined;
+  const resolveIdentity = async (_accessToken: string, _signal: AbortSignal, subjectID: string) => ({
+    subjectID, displayName: 'Pilot Analyst', role: 'analyst', workspaceIds: [hostedPilotWorkspace],
+    cognitoAuthorization: { group: analystGroup, issuer: cognito.issuer },
+  });
   const completeLogin = completeAnalystLogin(async input => {
     const verified = await verifyCognitoLogin(settings, cognito.issuer, secret, input);
-    return verified && subjects.has(verified.subject) ? verified : undefined;
+    if (verified && !verified.groups.includes(analystGroup)) {
+      input.reportRejection?.('group_not_allowed');
+      return undefined;
+    }
+    return verified;
   }, resolveIdentity, sessions);
   return {
-    login: { settings, store: transactions, completeLogin },
+    login: { settings, store: transactions, completeLogin, localHttpCookies },
     permitsFixture: access.permitsFixture,
     attach(app: FastifyInstance, fixtureSections?: ReadonlySet<SectionFlag>) {
       app.addHook('onClose', () => { access.client.destroy(); });
-      registerPilotSessionRoutes(app, sessions, env, inventory, fixtureSections, new URL(callbackUrl).origin, settings);
+      registerPilotSessionRoutes(app, sessions, sessionEnv, inventory, fixtureSections, new URL(callbackUrl).origin, settings);
     },
   };
 }
 
-export function configurePilotSessions(env: NodeJS.ProcessEnv) {
-  const subjects = configuredPilotSubjects(env);
+export function configurePilotSessions(env: NodeJS.ProcessEnv, localHttpCookies = false) {
+  const issuer = env.BFF_COGNITO_ISSUER ?? pilotIssuer;
   const table = env.BFF_AUTH_TABLE;
-  if (!subjects.size || !table?.trim()) {
-    throw new Error('BFF_COGNITO_PILOT_SUBJECTS and BFF_AUTH_TABLE are required.');
+  if (!table?.trim()) {
+    throw new Error('BFF_AUTH_TABLE is required.');
   }
   const client = new DynamoDBClient({ region: env.BFF_AUTH_REGION ?? 'eu-west-1' });
   const { sessions: store } = createDynamoAuthStores(client, table);
-  const sessions = createLiveSessionService(store, env);
+  const sessions = createLiveSessionService(store, env, Date.now, localHttpCookies);
   return {
     client,
     sessions,
     close: () => client.destroy(),
     async permitsFixture(cookie: string | undefined) {
       const session = await sessions.read(cookie);
-      return session !== undefined && subjects.has(session.subjectID) && session.workspaceId === hostedPilotWorkspace && session.role === 'analyst';
+      return session !== undefined && permitsPilotSession(session, issuer);
     },
   };
 }
@@ -100,15 +121,12 @@ export function registerPilotSessionRoutes(
   cognito = pilotCognito,
 ) {
   const flags = loadFeatureFlags(env);
-  const allowedSubjects = configuredPilotSubjects(env);
-  const isAllowed = (session: NonNullable<Awaited<ReturnType<typeof sessions.read>>>) =>
-    allowedSubjects.has(session.subjectID);
-  const mayReadInventory = (session: NonNullable<Awaited<ReturnType<typeof sessions.read>>>) =>
-    isAllowed(session) && session.role === 'analyst' && session.workspaceId === hostedPilotWorkspace;
+  const issuer = env.BFF_COGNITO_ISSUER ?? pilotIssuer;
+  const isAllowed = (session: LiveSession) => permitsPilotSession(session, issuer);
   const authorizeInventory = async (cookie: string | undefined) => {
     const session = await sessions.read(cookie);
     if (!session) return 'unauthenticated' as const;
-    return inventory !== undefined && mayReadInventory(session) && flags[inventoryFlag] ? 'permit' as const : 'deny' as const;
+    return inventory !== undefined && isAllowed(session) && flags[inventoryFlag] ? 'permit' as const : 'deny' as const;
   };
   const logout = new URL('/logout', cognito.domain);
   logout.searchParams.set('client_id', cognito.clientId);
@@ -128,7 +146,7 @@ export function registerPilotSessionRoutes(
     scope.get('/api/navigation/access', async (request, reply) => {
       const session = await sessions.read(request.headers.cookie);
       if (!session || !isAllowed(session)) return sendPublicError(reply, request.id, 401);
-      return sectionDecisions(section => mayReadInventory(session) && (fixtureSections?.has(section) ?? (inventory !== undefined && section === inventoryFlag)));
+      return sectionDecisions(section => fixtureSections?.has(section) ?? (inventory !== undefined && section === inventoryFlag));
     });
     scope.get('/api/config/features', async (request, reply) => {
       const session = await sessions.read(request.headers.cookie);
@@ -137,14 +155,14 @@ export function registerPilotSessionRoutes(
     });
     if (inventory) {
       registerAssetList(scope, { authorize: authorizeInventory, read: inventory.list, inventoryPreview: inventory.filterOptions });
-      registerAssetDetail(scope, { authorize: authorizeInventory, read: inventory.detail });
+      registerAssetDetail(scope, { authorize: authorizeInventory, read: assetId => inventory.detail(assetId) });
     }
     scope.post('/api/auth/logout', async (request, reply) => {
       if (request.headers.origin !== appOrigin) return sendPublicError(reply, request.id, 403);
       if (!await sessions.signOut(request.headers.cookie, request.headers['x-csrf-token'])) {
         return sendPublicError(reply, request.id, 403);
       }
-      return reply.header('set-cookie', '__Host-cc_session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax')
+      return reply.header('set-cookie', sessions.expiredCookie())
         .send({ continueTo: '/api/auth/signed-out' });
     });
     scope.get('/api/auth/signed-out', async (_request, reply) => reply.redirect(logout.href, 303));

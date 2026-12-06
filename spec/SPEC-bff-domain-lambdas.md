@@ -20,7 +20,7 @@ The following route grouping is implemented in `infra/hosted-pilot.template.yaml
 | `OverviewFunction` | `/api/overview` |
 | `DiscoveryFunction` | `/api/discovery/*` |
 | `InventoryFunction` | `/api/assets`, `/api/assets/{assetId}`, `/api/reports/*` |
-| `AnalysisFunction` | `/api/graph`, `/api/risk` |
+| `AnalysisFunction` | `/api/graph`, `/api/risk`, `/api/risk/applications` |
 | `IntegrationsFunction` | `/api/integrations/*` |
 
 The implementation may merge small domains if route ownership, dependencies, and permissions do not justify separate functions. It must not split one route across functions or create a separate function solely because a UI page is separate. Routes not implemented by the current BFF must not be created as placeholders by this migration.

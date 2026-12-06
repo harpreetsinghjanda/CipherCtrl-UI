@@ -1,6 +1,7 @@
 import { GetSecretValueCommand, SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
 
 const maxResponseBytes = 1024 * 1024;
+const maxCbomResponseBytes = 4 * maxResponseBytes;
 
 export interface PlatformApiSettings {
   readonly origin: string;
@@ -10,10 +11,15 @@ export interface PlatformApiSettings {
 }
 
 export class UpstreamTimeoutError extends Error {}
-export class UpstreamResponseError extends Error {}
+export class UpstreamResponseError extends Error {
+  constructor(readonly status?: number) { super(); }
+}
 
 export type PlatformApiResource = 'reports/overview' | 'runs' | 'observations' | 'endpoints' | 'certificates' |
-  'keys' | 'graph' | 'connectors' | 'sources';
+  'keys' | 'graph' | 'connectors' | 'sources' | 'assets' | 'crypto-assets' | 'applications' | 'reports/coverage' | 'cbom' | 'risk/assets' |
+  'risk/applications' | 'history/readiness' |
+  'correlations' |
+  `assets/${string}` | `risk/assets/${string}`;
 
 export function loadPlatformApiSettings(env: NodeJS.ProcessEnv): PlatformApiSettings | undefined {
   const values = [env.BFF_PLATFORM_API_ORIGIN, env.BFF_PLATFORM_API_WORKSPACE, env.BFF_PLATFORM_API_KEY_SECRET_ID];
@@ -55,7 +61,8 @@ export class PlatformApiClient {
 
   async getOverview(signal: AbortSignal): Promise<unknown> {
     const parsed = await this.getWorkspaceResource('reports/overview', signal);
-    if (!isRecord(parsed) || parsed['workspace'] !== this.settings.workspace) throw new UpstreamResponseError();
+    // The request path and bearer key scope the workspace. Its response field is a display name.
+    if (!isRecord(parsed)) throw new UpstreamResponseError();
     return parsed;
   }
 
@@ -80,11 +87,11 @@ export class PlatformApiClient {
     }
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined);
-      throw new UpstreamResponseError();
+      throw new UpstreamResponseError(response.status);
     }
     let body: string;
     try {
-      body = await readBoundedBody(response, signal);
+      body = await readBoundedBody(response, signal, resource === 'cbom' ? maxCbomResponseBytes : maxResponseBytes);
     } catch (error) {
       if (signal.aborted) throw new UpstreamTimeoutError();
       throw error;
@@ -125,9 +132,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-async function readBoundedBody(response: Response, signal: AbortSignal): Promise<string> {
+async function readBoundedBody(response: Response, signal: AbortSignal, maxBytes: number): Promise<string> {
   const declared = response.headers.get('content-length');
-  if (declared && (!/^\d+$/.test(declared) || Number(declared) > maxResponseBytes)) throw new UpstreamResponseError();
+  if (declared && (!/^\d+$/.test(declared) || Number(declared) > maxBytes)) throw new UpstreamResponseError();
   if (!response.body) throw new UpstreamResponseError();
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -138,7 +145,7 @@ async function readBoundedBody(response: Response, signal: AbortSignal): Promise
       const { done, value } = await reader.read();
       if (done) break;
       total += value.byteLength;
-      if (total > maxResponseBytes) throw new UpstreamResponseError();
+      if (total > maxBytes) throw new UpstreamResponseError();
       chunks.push(value);
     }
   } finally {

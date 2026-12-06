@@ -13,7 +13,7 @@ export type Session = {
 
 export const sections = ['overview', 'discovery', 'cryptobom', 'graph', 'reports', 'risk', 'integrations'] as const
 type Section = typeof sections[number]
-const discoveryPaths = ['overview', 'scans', 'code', 'network', 'iam', 'cloud-kms', 'infrastructure']
+const discoveryPaths = ['overview', 'scans', 'code', 'network', 'iam', 'cloud-kms', 'infrastructure', 'correlation']
 
 export function sectionFor(path: string): Section | undefined {
   const [, section, child, ...extra] = path.split('/')
