@@ -4,7 +4,7 @@ import Link from 'next/link'
 import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 
 export const controlClass = 'h-8 max-w-full rounded-md border border-input bg-background px-2 text-sm'
 export const linkClass = 'font-medium text-primary underline underline-offset-4'
@@ -20,8 +20,14 @@ export function ReadStatus({ loading, error, reload }: { loading: boolean; error
   return <div className="flex flex-wrap items-center gap-3"><p role="alert">{error === 403 ? 'Access denied.' : 'Data is unavailable.'}</p><Button variant="outline" onClick={reload}>Try again</Button></div>
 }
 
-export function Panel({ title, children }: { title: string; children: ReactNode }) {
-  return <Card size="sm"><CardHeader><CardTitle><h2>{title}</h2></CardTitle></CardHeader><CardContent className="space-y-3">{children}</CardContent></Card>
+export function Panel({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+  return <Card size="sm">
+    <CardHeader>
+      <CardTitle className={action ? 'self-center' : undefined}><h2>{title}</h2></CardTitle>
+      {action && <CardAction className="row-span-1 self-center">{action}</CardAction>}
+    </CardHeader>
+    <CardContent className="space-y-3">{children}</CardContent>
+  </Card>
 }
 
 export function GridTable({ label, columns, rows }: { label: string; columns: string[]; rows: { id: string; cells: ReactNode[]; open?: () => void }[] }) {

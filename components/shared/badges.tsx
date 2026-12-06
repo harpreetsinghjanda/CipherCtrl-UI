@@ -62,9 +62,15 @@ const STATUS_TONE: Record<string, Tone> = {
   Resolved: 'success',
   Confirmed: 'success',
   Approved: 'success',
+  connected: 'success',
+  completed: 'success',
+  resolved: 'success',
+  confirmed: 'success',
+  approved: 'success',
   Active: 'success',
   'Auto-matched': 'info',
   'In Progress': 'info',
+  hybrid:'info',
   Running: 'info',
   Syncing: 'info',
   Assigned: 'info',
@@ -74,6 +80,8 @@ const STATUS_TONE: Record<string, Tone> = {
   'Needs review': 'warning',
   Partial: 'warning',
   Invited: 'warning',
+  weak: 'warning',
+  review: 'warning',
   Open: 'muted',
   Draft: 'muted',
   'Not connected': 'muted',
@@ -81,6 +89,7 @@ const STATUS_TONE: Record<string, Tone> = {
   Failed: 'critical',
   Error: 'critical',
   Rejected: 'critical',
+  critical: 'critical',
 }
 
 export function StatusBadge({ status, tone }: { status: string; tone?: Tone }) {

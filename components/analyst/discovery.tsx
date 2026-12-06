@@ -4,6 +4,8 @@ import { useContext, useEffect } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { Badge } from '@/components/ui/badge'
+import { StatusBadge } from '@/components/shared/badges'
+import type { ComponentProps } from 'react'
 import { Button } from '@/components/ui/button'
 import { KpiCard, PageHeader } from '@/components/shared/page-header'
 import { Access, useRead } from '@/lib/analyst-api'
@@ -82,6 +84,20 @@ function primaryLabel(tab: string) {
   return 'Resource'
 }
 
+type StatusTone = NonNullable<ComponentProps<typeof StatusBadge>['tone']>
+
+const surfaceTones: Record<string, Partial<Record<string, StatusTone>>> = {
+  Quantum: { unavailable:'critical', vulnerable: 'critical', weak: 'warning', review: 'warning', hybrid: 'info', resistant: 'success' },
+  Confidence: { high: 'success', medium: 'warning', low: 'critical' },
+  HSM: { unavailable:'critical', 'hsm-backed': 'success', hardware: 'success', software: 'muted' },
+  Support: { supported: 'success', unsupported: 'critical', 'end of life': 'critical' },
+}
+
+const runTones: Partial<Record<string, StatusTone>> = {
+  completed: 'success', failed: 'critical', partial: 'warning',
+  queued: 'info', running: 'info', processing: 'info',
+}
+
 function surfaceValue(asset: Asset, column: string, primary: string) {
   if (column === primary) {
     const name = asset.discovery?.Endpoint ?? asset.name
@@ -90,10 +106,11 @@ function surfaceValue(asset: Asset, column: string, primary: string) {
       : name
   }
   if (column === 'Application') return asset.application || 'Unavailable'
-  if (column === 'Quantum') return asset.discovery?.Quantum ?? asset.quantum ?? 'Unavailable'
   if (column === 'State') return <Badge variant="outline">{asset.state || 'Unavailable'}</Badge>
-  if (column === 'Confidence' && asset.discovery?.Confidence) return <Badge variant="outline">{asset.discovery.Confidence}</Badge>
-  return asset.discovery?.[column] ?? 'Unavailable'
+  const reported = column === 'Quantum' ? asset.discovery?.Quantum ?? asset.quantum : asset.discovery?.[column]
+  const status = reported?.trim() || 'Unavailable'
+  const tones = surfaceTones[column]
+  return tones ? <StatusBadge status={status} tone={tones[status.toLowerCase()] ?? 'muted'} /> : status
 }
 
 export function Discovery() {
@@ -184,7 +201,7 @@ export function Discovery() {
         {runs.data.items.length ? <GridTable label="Scan history" columns={['Source / run', 'Surface', 'Role', 'Status', 'Trigger', 'Scope', 'Started', 'Finished', 'Duration', 'Progress', 'Processed records', 'New assets', 'Quarantined', 'Errors']}
           rows={runs.data.items.map(run => ({
             id: run.id, cells: [<span key="run"><span className="block font-medium">{run.source_name}</span><span className="font-mono text-xs text-muted-foreground" title={run.id}>{run.id}</span></span>,
-              run.surface ?? 'Unavailable', run.role ?? 'Unavailable', <Badge key="status" variant="outline">{displayStatus(run.status)}</Badge>, run.trigger,
+              run.surface ?? 'Unavailable', run.role ?? 'Unavailable', <StatusBadge key="status" status={displayStatus(run.status)} tone={runTones[run.status.toLowerCase()] ?? 'muted'} />, run.trigger,
               run.scope || 'Unavailable', dateTime(run.started_at), dateTime(run.finished_at), duration(run.duration_seconds), runProgress(run.progress),
               run.resources_succeeded ?? run.record_count, run.assets_created ?? 'Unavailable', run.quarantined_count, run.error_count],
           }))} /> : <p role="status">No scan runs reported.</p>}

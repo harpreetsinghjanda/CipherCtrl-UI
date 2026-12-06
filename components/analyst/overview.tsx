@@ -3,7 +3,8 @@
 import { useContext, useState } from 'react'
 import Link from 'next/link'
 import { Boxes, CalendarClock, Gauge, ShieldAlert, Timer, TriangleAlert } from 'lucide-react'
-import { KpiCard, PageHeader } from '@/components/shared/page-header'
+import { KpiCard, Meter, PageHeader } from '@/components/shared/page-header'
+import { SeverityBadge, StatusBadge } from '@/components/shared/badges'
 import { normalizeAssetId } from '@/apps/bff/src/asset-id'
 import { Access, useRead } from '@/lib/analyst-api'
 import { Button } from '@/components/ui/button'
@@ -88,14 +89,6 @@ function Bars({ values }: { values?: { label: string; count: number | null; colo
   </li>)}</ul>
 }
 
-function expiry(value: string | null, daysLeft?: number | null) {
-  if (typeof daysLeft === 'number') return daysLeft < 0 ? 'Expired' : daysLeft === 0 ? 'Expires today' : daysLeft === 1 ? '1 day left' : `${daysLeft} days left`
-  const day = Date.parse(value ?? '')
-  if (!Number.isFinite(day)) return 'Expiry unavailable'
-  const days = Math.floor(day / 86_400_000) - Math.floor(Date.now() / 86_400_000)
-  return days < 0 ? 'Expired' : days === 0 ? 'Expires today' : days === 1 ? '1 day left' : days + ' days left'
-}
-
 const statusColors: Record<string, string> = {
   vulnerable: 'h-full bg-critical', resistant: 'h-full bg-success', review: 'h-full bg-warning',
   critical: 'h-full bg-critical', high: 'h-full bg-warning', medium: 'h-full bg-primary', low: 'h-full bg-success',
@@ -121,27 +114,42 @@ function ChangeHint({ points }: { points?: OverviewHistoryPoint[] }) {
   return <span>{change > 0 ? '+' : ''}{change} points over {Math.round(days)} days</span>
 }
 
-function RankedApplications({ applications }: { applications?: OptionalRows<RankedApplication> }) {
+function RankedApplications({ applications, inventoryHref }: { applications?: OptionalRows<RankedApplication>; inventoryHref?: string }) {
   if (applications?.status !== 'available' || !applications.data) return <p role="status">Application risk data unavailable.</p>
   if (!applications.data.length) return <p role="status">No application risk data reported.</p>
-  return <ol className="divide-y">{applications.data.map(application => <li key={application.id} className="space-y-1 py-3 text-sm">
-    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-      <span className="font-medium">{application.name}</span>
-      <span className="font-mono text-xs">{application.risk_score == null ? 'Risk unavailable' : `Score ${application.risk_score}`} · {application.severity ?? 'Severity unavailable'}</span>
-    </div>
-    <p className="text-xs text-muted-foreground">{application.business_unit ?? 'Business unit unavailable'} · {application.vulnerable_assets ?? '—'} / {application.assessed_assets ?? '—'} vulnerable / assessed · {application.hndl === null ? 'HNDL unavailable' : application.hndl ? 'HNDL exposed' : 'No HNDL exposure reported'} · {application.readiness == null ? 'Readiness unavailable' : `${application.readiness}% readiness`}</p>
-  </li>)}</ol>
+  return <ol className="divide-y">{applications.data.map(application => {
+    const severity = (['critical', 'high', 'medium', 'low'] as const).find(value => value === application.severity) ?? 'low'
+    const body = (
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 sm:gap-3">
+        <div className="flex min-w-0 flex-col break-words">
+          <span className="font-medium">{application.name}</span>
+          <span className="break-words text-xs text-muted-foreground">{application.business_unit ?? 'Business unit unavailable'} · {application.vulnerable_assets ?? '—'} / {application.assessed_assets ?? '—'} vulnerable / assessed · {application.hndl === null ? 'HNDL unavailable' : application.hndl ? 'HNDL exposed' : 'No HNDL exposure reported'} · {application.readiness == null ? 'Readiness unavailable' : `${application.readiness}% readiness`}</span>
+        </div>
+        {application.readiness != null && <div className="flex w-12 flex-col gap-1 sm:w-20">
+          <span className="text-[11px] text-muted-foreground">{application.readiness}%</span>
+          <Meter value={application.readiness} tone="success" />
+        </div>}
+        <span className="col-start-3"><SeverityBadge severity={severity} score={application.risk_score ?? undefined} /></span>
+      </div>
+    )
+    const href = inventoryHref ? `${inventoryHref}?application=${encodeURIComponent(application.name)}` : undefined
+    return <li key={application.id} className="text-sm">
+      {href ? <Link className="block rounded-md py-3 text-left hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-ring" href={href}>{body}</Link> : <div className="py-3">{body}</div>}
+    </li>
+  })}</ol>
 }
 
 function TopRiskAssets({ section, assets }: { section?: string; assets?: OptionalRows<RiskAsset> }) {
   if (assets?.status !== 'available' || !assets.data) return <p role="status">Top-risk assets unavailable.</p>
   if (!assets.data.length) return <p role="status">No top-risk assets reported.</p>
   return <ol className="divide-y">{assets.data.map(asset => {
+        const severity = (['critical', 'high', 'medium', 'low'] as const).find(value => value === asset.severity) ?? 'low'
+
     const name = section && normalizeAssetId(asset.id)
       ? <Link className={linkClass} href={`${section}/${asset.id}`}>{asset.name}</Link> : asset.name
     return <li key={asset.id} className="flex flex-wrap items-baseline justify-between gap-2 py-2 text-sm">
       <div className="min-w-0"><p className="break-words font-medium">{name}</p><p className="text-xs text-muted-foreground">{asset.application ?? 'Application unavailable'} · {asset.top_use ? `${asset.top_use.name}${asset.top_use.key_size ? ` · ${asset.top_use.key_size}-bit` : ''}` : 'Algorithm use unavailable'}</p></div>
-      <span className="shrink-0 text-xs">{asset.severity ?? 'Severity unavailable'} · {asset.risk_score == null ? 'Score unavailable' : `Score ${asset.risk_score}`}</span>
+      <SeverityBadge severity={severity} score={asset.risk_score ?? undefined} />
     </li>
   })}</ol>
 }
@@ -149,13 +157,16 @@ function TopRiskAssets({ section, assets }: { section?: string; assets?: Optiona
 function RecentActivity({ runs, scansHref }: { runs?: OptionalRows<RecentRun>; scansHref?: string }) {
   if (runs?.status !== 'available' || !runs.data) return <p role="status">Recent discovery activity unavailable.</p>
   if (!runs.data.length) return <p role="status">No recent discovery activity reported.</p>
-  return <><ul className="divide-y">{runs.data.map(run => <li key={run.id} className="py-2 text-sm">
-    <div className="flex flex-wrap justify-between gap-2"><span className="font-medium">{run.source_name}</span><span className="capitalize">{run.status}</span></div>
-    <p className="text-xs text-muted-foreground">{run.scope ?? 'Scope unavailable'} · {run.resources_succeeded == null ? 'Processed records unavailable' : `${run.resources_succeeded} processed records`}{run.assets_created === null ? '' : ` · ${run.assets_created} new assets`}</p>
+  return <><ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{runs.data.map(run => <li key={run.id} className="flex flex-col gap-1 rounded-lg border p-3">
+    <div className="fflex items-center justify-between gap-2">
+      <span className="text-sm font-medium">{run.source_name}</span>
+      <span className=" justify-right" > <StatusBadge status={run.status} /></span>
+    </div>
+    <span className="truncate text-xs text-muted-foreground">{run.scope ?? 'Scope unavailable'} · {run.resources_succeeded == null ? 'Processed records unavailable' : `${run.resources_succeeded} processed records`}{run.assets_created === null ? '' : ` · ${run.assets_created} new assets`}</span>
     <time className="text-xs text-muted-foreground" dateTime={run.started_at}
       aria-label={Number.isFinite(Date.parse(run.started_at)) ? `Started ${new Date(run.started_at).toISOString()}` : 'Start time unavailable'}
       title={Number.isFinite(Date.parse(run.started_at)) ? new Date(run.started_at).toISOString() : undefined}>{relativeTime(run.started_at) ?? 'Time unavailable'}</time>
-  </li>)}</ul>{scansHref && <Link className={linkClass} href={scansHref}>View scan history</Link>}</>
+  </li>)}</ul></>
 }
 
 export function Overview() {
@@ -204,26 +215,33 @@ export function Overview() {
       <div className="grid gap-4 lg:grid-cols-3">
         <Panel title="Risk distribution"><RiskDistribution counts={data.assets_by_risk} /></Panel>
         <Panel title="Algorithms in use"><RankedAlgorithms algorithms={data.algorithms_in_use} /></Panel>
-        <Panel title="Expiring certificates">{!expiryRows ? <p>Unavailable</p> : !expiryRows.length ? <p>None reported.</p> :
+        <Panel title="Expiring certificates"><figcaption className="text-sm text-muted-foreground">Next 90 days</figcaption>
+          {!expiryRows ? <p>Unavailable</p> : !expiryRows.length ? <p>None reported.</p> :
           <ul className="divide-y">{expiryRows.slice(0, 5).map(cert => {
             const days = cert.days_left ?? (() => {
               const time = Date.parse(cert.expires_at ?? '')
               return Number.isFinite(time) ? Math.floor(time / 86_400_000) - Math.floor(Date.now() / 86_400_000) : null
             })()
-            const content = <><span className="break-words font-medium">{cert.name}</span><span className="shrink-0 text-right">{days !== null && (days < 0 || days <= 30) && <span className="mr-1 text-critical">{days < 0 ? 'Expired' : 'Urgent'}</span>}{expiry(cert.expires_at, days)}<span className="block text-xs text-muted-foreground">{[cert.key_algorithm, cert.application].filter(Boolean).join(' · ') || 'Algorithm or application unavailable'}</span></span></>
-            return <li key={cert.asset_id} className="flex justify-between gap-3 py-2 text-sm">
-              {inventory && normalizeAssetId(cert.asset_id) ? <Link className={linkClass} href={inventory + '/' + cert.asset_id + '?type=certificate'}>{content}</Link> : <div className="flex w-full justify-between gap-3">{content}</div>}
+            const content = <><span className="min-w-0 text-left"><span className="block break-words font-medium">{cert.name}</span><span className="block break-words text-xs text-muted-foreground">{[cert.key_algorithm ?? 'Algorithm unavailable', cert.application ?? 'Application unavailable'].join(' · ')}</span></span>
+              {days === null ? <StatusBadge status="—" tone="muted" /> : <StatusBadge status={`${days}d`} tone={days <= 30 ? 'critical' : 'warning'} />}</>
+            return <li key={cert.asset_id} className="py-2 text-sm">
+              {inventory && normalizeAssetId(cert.asset_id) ? <Link className={`${linkClass} flex w-full items-center justify-between gap-3`} href={inventory + '/' + cert.asset_id + '?type=certificate'}>{content}</Link> : <div className="flex w-full items-center justify-between gap-3">{content}</div>}
             </li>
           })}</ul>}
         </Panel>
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
-        <Panel title="Highest-risk applications"><RankedApplications applications={data.details?.applications} /></Panel>
+        <Panel title="Highest-risk applications"><RankedApplications applications={data.details?.applications} inventoryHref={inventory} /></Panel>
         <Panel title="Top-risk assets"><TopRiskAssets section={inventory} assets={data.details?.assets} /></Panel>
-        <Panel title="Recent discovery activity"><RecentActivity runs={data.details?.runs} scansHref={discovery ? '/discovery/scans' : undefined} /></Panel>
         <Panel title="Migration programme"><p className="text-sm text-muted-foreground">Project phases and progress are unavailable because this workspace does not provide an authoritative migration programme feed.</p></Panel>
       </div>
-      <Panel title="Findings by severity"><Bars values={data.findings_by_severity && Object.entries(data.findings_by_severity).map(([label, count]) => ({ label, count, color: statusColors[label.toLowerCase()] }))} /></Panel>
+      <Panel title="Recent discovery activity" action={
+        <Button variant="ghost" size="sm" render={<Link href="/discovery" />} nativeButton={false}>
+          Discovery Center
+        </Button>
+      }>
+        <RecentActivity runs={data.details?.runs} scansHref={discovery ? '/discovery/scans' : undefined} />
+      </Panel>
     </>}
   </>
 }
