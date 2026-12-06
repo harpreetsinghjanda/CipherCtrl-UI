@@ -174,9 +174,11 @@ export function buildFixtureBff(env: NodeJS.ProcessEnv, now = Date.now, pilot?: 
       });
       registerDiscoveryRuns(scope, {
         authorize: authorizeDiscovery,
-        read: (_cookie, offset, limit, signal) => live
-          ? live.runs(offset, limit, signal)
-          : orderedRuns.slice(offset, offset + limit),
+        read: (_cookie, offset, limit, signal, q) => {
+          if (live) return live.runs(offset, limit, signal, q);
+          const matches = q ? orderedRuns.filter(run => run.source_name.toLowerCase().includes(q.toLowerCase())) : orderedRuns;
+          return matches.slice(offset, offset + limit);
+        },
       });
     }
     const authorizeReports = (cookie: string | undefined) => authorizeSection(async () => {

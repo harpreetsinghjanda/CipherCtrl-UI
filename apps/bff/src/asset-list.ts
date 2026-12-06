@@ -59,7 +59,7 @@ export function registerAssetList(app: FastifyInstance, options: AssetListOption
     }
 
     const scope = options.scopedRoute;
-    if (scope && Object.keys(request.query).some(key => key !== 'limit' && key !== 'offset')) {
+    if (scope && Object.keys(request.query).some(key => key !== 'limit' && key !== 'offset' && key !== 'q')) {
       return sendPublicError(reply, request.id, 400);
     }
     const query = parseQuery(request.query, !!options.inventoryPreview || options.liveInventory === true);

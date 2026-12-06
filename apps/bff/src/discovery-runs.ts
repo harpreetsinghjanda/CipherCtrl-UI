@@ -94,7 +94,7 @@ export function projectPlatformRunRows(response: unknown): readonly RunSummary[]
 
 interface DiscoveryRunsOptions {
   authorize(cookie: string | undefined): Promise<PolicyDecision>;
-  read(cookie: string | undefined, offset: number, limit: number, signal: AbortSignal): readonly RunSummary[] | Promise<readonly RunSummary[]>;
+  read(cookie: string | undefined, offset: number, limit: number, signal: AbortSignal, q?: string): readonly RunSummary[] | Promise<readonly RunSummary[]>;
 }
 
 const maxOffset = 10000;
@@ -116,7 +116,9 @@ export function registerDiscoveryRuns(app: FastifyInstance, options: DiscoveryRu
     const query = request.query;
     const limit = boundedInteger(query['limit'], 50, 1, 50);
     const offset = boundedInteger(query['offset'], 0, 0, maxOffset);
-    if (Object.keys(query).some(key => key !== 'limit' && key !== 'offset') || Number.isNaN(limit) || Number.isNaN(offset)) {
+    const q = query.q;
+    if ((q !== undefined && (typeof q !== 'string' || q.length > 200)) ||
+        Object.keys(query).some(key => key !== 'limit' && key !== 'offset' && key !== 'q') || Number.isNaN(limit) || Number.isNaN(offset)) {
       return sendPublicError(reply, request.id, 400);
     }
     const controller = new AbortController();
@@ -124,7 +126,7 @@ export function registerDiscoveryRuns(app: FastifyInstance, options: DiscoveryRu
     const signal = AbortSignal.any([request.signal, controller.signal]);
     try {
       let rows: readonly RunSummary[];
-      try { rows = await options.read(request.headers.cookie, offset, limit + 1, signal); }
+      try { rows = await options.read(request.headers.cookie, offset, limit + 1, signal, typeof q === 'string' ? q.trim() || undefined : undefined); }
       finally { clearTimeout(timer); }
       return {
         items: rows.slice(0, limit).map(({

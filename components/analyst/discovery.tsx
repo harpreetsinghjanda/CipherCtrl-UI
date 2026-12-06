@@ -1,12 +1,13 @@
 'use client'
 
-import { useContext, useEffect } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { Badge } from '@/components/ui/badge'
 import { StatusBadge } from '@/components/shared/badges'
 import type { ComponentProps } from 'react'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { KpiCard, PageHeader } from '@/components/shared/page-header'
 import { Access, useRead } from '@/lib/analyst-api'
 import type { Asset, AssetPage } from './inventory'
@@ -138,10 +139,39 @@ export function Discovery() {
   const tab = pathname.split('/')[2] ?? 'overview'
   const surface = surfaces.find(item => item.key === tab)
   const { limit, offset } = readPage(query)
+  const [filters, setFilters] = useState<Record<string, string>>({})
+  const term = filters[tab] ?? ''
   const pageQuery = (start: number) => new URLSearchParams({ limit: String(limit), offset: String(start) }).toString()
+  const tableFilter = (surface || tab === 'scans') && (
+    <form key={tab + ':' + term} role="search" className="flex flex-wrap items-end gap-2" onSubmit={event => {
+      event.preventDefault()
+      const search = String(new FormData(event.currentTarget).get('q') ?? '').trim()
+      setFilters(previous => ({ ...previous, [tab]: search }))
+    }}>
+      <label className="grid gap-1 text-sm">
+        Filter rows on this page
+        <Input type="search" name="q" defaultValue={term} maxLength={200} />
+      </label>
+      <Button type="submit" variant="outline">Filter</Button>
+      <Button type="reset" variant="ghost" onClick={() => setFilters(previous => ({ ...previous, [tab]: '' }))}>
+        Clear
+      </Button>
+    </form>
+  )
   const apiQuery = '?' + pageQuery(offset)
   const runs = useRead<Runs>(tab === 'scans' ? 'discovery/runs' + apiQuery : null)
   const assets = useRead<AssetPage>(surface ? 'discovery/' + surface.key + apiQuery : null)
+  const needle = term.toLowerCase()
+  const matches = (values: unknown[]) => !needle || values.some(value =>
+    (typeof value === 'string' || typeof value === 'number') && String(value).toLowerCase().includes(needle))
+  const visibleAssets = assets.data?.items.filter(asset => matches([
+    asset.name, asset.application, asset.quantum, ...Object.values(asset.discovery ?? {}),
+  ])) ?? []
+  const visibleRuns = runs.data?.items.filter(run => matches([
+    run.source_name, run.id, run.surface, run.role, run.status, displayStatus(run.status), run.trigger,
+    run.scope, run.started_at, run.finished_at, duration(run.duration_seconds), runProgress(run.progress),
+    run.resources_succeeded ?? run.record_count, run.assets_created, run.quarantined_count, run.error_count,
+  ])) ?? []
   const reviewCount = overview.data?.summary.correlations.status === 'available' ? overview.data.summary.correlations.needs_review : undefined
   const navClass = tabsClass + ' min-w-0 flex-nowrap overflow-x-auto whitespace-nowrap'
 
@@ -183,11 +213,12 @@ export function Discovery() {
     </section>}
     {surface && <>
       <h2 className="font-semibold">{surface.label}</h2>
+      {tableFilter}
       <ReadStatus {...assets} />
       <Demo enabled={assets.data?.demo} />
       {assets.data && <>
-        <p role="status" className="text-sm text-muted-foreground">{assets.data.items.length ? `Showing ${offset + 1}–${offset + assets.data.items.length} of ${assets.data.total} ${tab === 'code' || tab === 'iam' || tab === 'infrastructure' ? 'observations' : 'resources'}` : `No ${tab === 'code' || tab === 'iam' || tab === 'infrastructure' ? 'observations' : 'resources'} reported for this view.`}</p>
-        <GridTable label={surface.label + ' results'} columns={[...surface.columns]} rows={assets.data.items.map(asset => ({
+        <p role="status" className="text-sm text-muted-foreground">{term ? `${visibleAssets.length} of ${assets.data.items.length} rows match on this page.` : assets.data.items.length ? `Showing ${offset + 1}–${offset + assets.data.items.length} of ${assets.data.total} ${tab === 'code' || tab === 'iam' || tab === 'infrastructure' ? 'observations' : 'resources'}` : `No ${tab === 'code' || tab === 'iam' || tab === 'infrastructure' ? 'observations' : 'resources'} reported for this view.`}</p>
+        <GridTable label={surface.label + ' results'} columns={[...surface.columns]} rows={visibleAssets.map(asset => ({
           id: asset.observation_id ?? asset.id,
           cells: surface.columns.map(column => surfaceValue(asset, column, primaryLabel(tab))),
         }))} />
@@ -196,15 +227,17 @@ export function Discovery() {
     </>}
     {tab === 'scans' && <>
       <h2 className="font-semibold">Scan History</h2>
+      {tableFilter}
       <ReadStatus {...runs} />
       {runs.data && <>
-        {runs.data.items.length ? <GridTable label="Scan history" columns={['Source / run', 'Surface', 'Role', 'Status', 'Trigger', 'Scope', 'Started', 'Finished', 'Duration', 'Progress', 'Processed records', 'New assets', 'Quarantined', 'Errors']}
-          rows={runs.data.items.map(run => ({
+        {term && <p role="status" className="text-sm text-muted-foreground">{visibleRuns.length} of {runs.data.items.length} rows match on this page.</p>}
+        {visibleRuns.length ? <GridTable label="Scan history" columns={['Source / run', 'Surface', 'Role', 'Status', 'Trigger', 'Scope', 'Started', 'Finished', 'Duration', 'Progress', 'Processed records', 'New assets', 'Quarantined', 'Errors']}
+          rows={visibleRuns.map(run => ({
             id: run.id, cells: [<span key="run"><span className="block font-medium">{run.source_name}</span><span className="font-mono text-xs text-muted-foreground" title={run.id}>{run.id}</span></span>,
               run.surface ?? 'Unavailable', run.role ?? 'Unavailable', <StatusBadge key="status" status={displayStatus(run.status)} tone={runTones[run.status.toLowerCase()] ?? 'muted'} />, run.trigger,
               run.scope || 'Unavailable', dateTime(run.started_at), dateTime(run.finished_at), duration(run.duration_seconds), runProgress(run.progress),
               run.resources_succeeded ?? run.record_count, run.assets_created ?? 'Unavailable', run.quarantined_count, run.error_count],
-          }))} /> : <p role="status">No scan runs reported.</p>}
+          }))} /> : <p role="status">{term ? 'No matching scan runs on this page.' : 'No scan runs reported.'}</p>}
         <Pagination offset={offset} limit={limit} next={runs.data.has_next} href={start => '/discovery/scans?' + pageQuery(start)} />
         <p className="text-xs text-muted-foreground">Processed records became or updated assets. Error counts do not include raw rejected-record details.</p>
       </>}

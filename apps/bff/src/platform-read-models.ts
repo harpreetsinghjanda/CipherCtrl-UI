@@ -359,8 +359,8 @@ export function platformReadModels(client: PlatformApiClient) {
     correlations: (query: CorrelationQuery, signal: AbortSignal) => client.getWorkspaceResource('correlations', signal, {
       status: query.status, match_type: query.match_type, kind: query.kind, q: query.q, limit: query.limit, offset: query.offset,
     }),
-    async runs(offset: number, limit: number, signal: AbortSignal) {
-      return projectPlatformRunRows(await client.getWorkspaceResource('runs', signal, { limit, offset }));
+    async runs(offset: number, limit: number, signal: AbortSignal, q?: string) {
+      return projectPlatformRunRows(await client.getWorkspaceResource('runs', signal, { limit, offset, q }));
     },
     graph: (signal: AbortSignal) => client.getWorkspaceResource('graph', signal, { limit: 200 }),
     async integrations(signal: AbortSignal) {
@@ -417,9 +417,9 @@ export function platformReadModels(client: PlatformApiClient) {
       };
     },
     asset: getAsset,
-    async discovery(tab: LiveDiscoveryTab, { limit, offset }: AssetListQuery, signal: AbortSignal): Promise<AssetListPage> {
+    async discovery(tab: LiveDiscoveryTab, { limit, offset, q }: AssetListQuery, signal: AbortSignal): Promise<AssetListPage> {
       const mapping = discovery[tab];
-      const source = page(await client.getWorkspaceResource(mapping.resource, signal, { ...mapping.query, limit, offset }), limit);
+      const source = page(await client.getWorkspaceResource(mapping.resource, signal, { ...mapping.query, limit, offset, q }), limit);
       const type = tab === 'cloud-kms' ? 'cloud_kms' : tab;
       const observation = mapping.resource === 'observations';
       return {
