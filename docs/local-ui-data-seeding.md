@@ -48,7 +48,7 @@ Open `http://localhost:8000/v1/docs`. Sign in with the local Platform API accoun
 | `/certificates` and `/cbom` | Certificate examples with expired, today, soon, outside-window and unknown expiry. CycloneDX output with seeded assets. |
 | `/risk/applications` and `/risk/assets` | Ranked synthetic applications and assets. The Unassessed application has no score. |
 | `/findings/summary`, `/findings`, and `/findings/{finding_id}` | Open, resolved and excepted examples. For the ticket and validation note, look up the Static RSA key exchange finding and use the returned ID in the detail request. |
-| `/history/readiness?days=365&interval=month` and `/correlations` | Historical points with numeric and null readiness and a group awaiting review. Existing later snapshots in the same month can affect monthly selection. |
+| `/history/readiness?days=365&interval=day` and `/correlations` | Daily snapshot points with numeric and null readiness and a group awaiting review. |
 | `/graph`, `/applications`, and `/keys?type=key_pair` | Payments endpoint → certificate → key pair, repository → KMS key, and a CMDB host. The Platform API graph exposes relationships beyond the current BFF’s asset-to-algorithm graph. |
 | `/notifications` and `/teams` | Critical finding, failed run, and expiring certificate notifications, plus two synthetic teams. |
 | `/users` | Two disabled synthetic directory entries. Use a Platform API admin session for this request. The fixture accounts cannot sign in. |

@@ -293,7 +293,7 @@ export function platformReadModels(client: PlatformApiClient) {
       }
     };
     const [history, applications, assets, runs] = await Promise.all([
-      read('history/readiness', { days: 365, interval: 'month' }, value => {
+      read('history/readiness', { days: 365, interval: 'day' }, value => {
         const source = row(value);
         return rows(source.points).map(point => {
           const date = text(point.date);

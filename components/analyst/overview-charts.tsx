@@ -1,6 +1,6 @@
 'use client'
 
-import { CartesianGrid, Line, LineChart, Pie, PieChart, XAxis, YAxis } from 'recharts'
+import { Area, AreaChart, CartesianGrid, Pie, PieChart, XAxis, YAxis } from 'recharts'
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart'
 
 const riskBands = ['critical', 'high', 'medium', 'low'] as const
@@ -119,44 +119,44 @@ const inventoryHistoryConfig = {
 } satisfies ChartConfig
 
 function HistoryUnavailable({ status, label }: { status?: string; label: string }) {
-  return <p role="status">{status === 'available' ? `Not enough ${label.toLowerCase()} history to show a trend.` : `${label} history unavailable.`}</p>
+  return <p role="status">{status === 'available' ? `No daily snapshots with ${label.toLowerCase()} data.` : `${label} history unavailable.`}</p>
 }
 
 export function ReadinessTrend({ status, points }: { status?: string; points?: readonly OverviewHistoryPoint[] }) {
   const validCount = (points ?? []).filter(point => point.readiness !== null).length
-  if (status !== 'available' || validCount < 2) return <HistoryUnavailable status={status} label="PQC readiness" />
+  if (status !== 'available' || validCount === 0) return <HistoryUnavailable status={status} label="PQC readiness" />
   return <figure aria-label="PQC readiness over time" className="space-y-2">
     <ChartContainer config={readinessHistoryConfig} className="aspect-auto h-52 w-full">
-      <LineChart data={points ?? []} margin={{ left: 0, right: 12, top: 8, bottom: 0 }}>
+      <AreaChart data={points ?? []} baseValue={0} margin={{ left: 0, right: 12, top: 8, bottom: 0 }}>
         <CartesianGrid vertical={false} />
         <ChartTooltip content={<ChartTooltipContent />} />
-        <XAxis dataKey="date" tickLine={false} axisLine={false} tickMargin={8} minTickGap={24} tickFormatter={date => String(date).slice(0, 7)} />
+        <XAxis dataKey="date" tickLine={false} axisLine={false} tickMargin={8} minTickGap={24} tickFormatter={date => String(date).slice(0, 10)} />
         <YAxis domain={[0, 100]} tickLine={false} axisLine={false} tickMargin={8} tickFormatter={value => `${value}%`} width={42} />
-        <Line dataKey="readiness" type="monotone" stroke="var(--color-readiness)" strokeWidth={2} dot={{ r: 3 }} connectNulls={false} isAnimationActive={false} />
-      </LineChart>
+        <Area dataKey="readiness" type="monotone" stroke="var(--color-readiness)" fill="var(--color-readiness)" fillOpacity={0.2} strokeWidth={2} dot={{ r: 3 }} connectNulls={false} isAnimationActive={false} />
+      </AreaChart>
     </ChartContainer>
-    <figcaption className="text-xs text-muted-foreground">Monthly snapshots; readiness is scored from 0% to 100%.</figcaption>
+    <figcaption className="text-xs text-muted-foreground">Daily snapshots. Readiness is scored from 0% to 100%.</figcaption>
   </figure>
 }
 
 export function InventoryTrend({ status, points }: { status?: string; points?: readonly OverviewHistoryPoint[] }) {
   const validCount = (points ?? []).filter(point => point.quantum_vulnerable !== null && point.quantum_safe !== null).length
-  if (status !== 'available' || validCount < 2) return <HistoryUnavailable status={status} label="Inventory" />
+  if (status !== 'available' || validCount === 0) return <HistoryUnavailable status={status} label="Inventory" />
   return <figure aria-label="Inventory by quantum status over time" className="space-y-2">
     <ul className="flex flex-wrap gap-3 text-xs text-muted-foreground" aria-label="Inventory history legend">
       <li><span className="mr-1.5 inline-block size-2 rounded-full bg-critical" />Weak or vulnerable</li>
       <li><span className="mr-1.5 inline-block size-2 rounded-full bg-success" />Hybrid or resistant</li>
     </ul>
     <ChartContainer config={inventoryHistoryConfig} className="aspect-auto h-52 w-full">
-      <LineChart data={points ?? []} margin={{ left: 0, right: 12, top: 8, bottom: 0 }}>
+      <AreaChart data={points ?? []} baseValue={0} margin={{ left: 0, right: 12, top: 8, bottom: 0 }}>
         <CartesianGrid vertical={false} />
         <ChartTooltip content={<ChartTooltipContent />} />
-        <XAxis dataKey="date" tickLine={false} axisLine={false} tickMargin={8} minTickGap={24} tickFormatter={date => String(date).slice(0, 7)} />
+        <XAxis dataKey="date" tickLine={false} axisLine={false} tickMargin={8} minTickGap={24} tickFormatter={date => String(date).slice(0, 10)} />
         <YAxis allowDecimals={false} tickLine={false} axisLine={false} tickMargin={8} width={34} />
-        <Line dataKey="quantum_vulnerable" type="monotone" stroke="var(--color-quantum_vulnerable)" strokeWidth={2} dot={{ r: 3 }} isAnimationActive={false} />
-        <Line dataKey="quantum_safe" type="monotone" stroke="var(--color-quantum_safe)" strokeWidth={2} dot={{ r: 3 }} isAnimationActive={false} />
-      </LineChart>
+        <Area dataKey="quantum_vulnerable" type="monotone" stroke="var(--color-quantum_vulnerable)" fill="var(--color-quantum_vulnerable)" fillOpacity={0.2} strokeWidth={2} dot={{ r: 3 }} isAnimationActive={false} />
+        <Area dataKey="quantum_safe" type="monotone" stroke="var(--color-quantum_safe)" fill="var(--color-quantum_safe)" fillOpacity={0.2} strokeWidth={2} dot={{ r: 3 }} isAnimationActive={false} />
+      </AreaChart>
     </ChartContainer>
-    <figcaption className="text-xs text-muted-foreground">Monthly assessed-resource counts. Weak includes vulnerable; safe includes hybrid and resistant.</figcaption>
+    <figcaption className="text-xs text-muted-foreground">Daily assessed resource counts. Weak or vulnerable and hybrid or resistant are shown separately.</figcaption>
   </figure>
 }
